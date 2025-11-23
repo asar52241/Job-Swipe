@@ -1,0 +1,315 @@
+//
+//  SwipeDeckView.swift
+//  Job Swipe
+//
+//  Created by Vlad Kistenev on 16.07.2025.
+//
+
+import SwiftUI
+import Combine
+
+struct SwipeDeckView: View {
+    let jobs: [Job]
+    let onAutoLoadMore: (() -> Void)? // ✨ New callback parameter
+    @StateObject private var swipeDeckViewModel = SwipeDeckViewModel()
+    
+    private let maxVisibleCards = 3
+    private let cardHeight: CGFloat = 500
+    private let cardWidth: CGFloat = 350
+    
+    // State for managing programmatic swipes
+    @State private var programmaticSwipeTrigger: SwipeAction?
+    
+    // 🐞 Bug fix: Track previous jobs to detect append vs replace
+    @State private var previousJobs: [Job] = []
+
+    // MARK: - Full-Screen Presentation State
+    let cardNamespace: Namespace.ID
+    @State private var selectedJob: Job? // Using item-based presentation instead of bool
+    @State private var showApplyToast: Bool = false
+    
+    init(jobs: [Job], cardNamespace: Namespace.ID, onAutoLoadMore: (() -> Void)? = nil) {
+        self.jobs = jobs
+        self.cardNamespace = cardNamespace
+        self.onAutoLoadMore = onAutoLoadMore
+    }
+    
+    var body: some View {
+        VStack(spacing: 0) {
+            // Cards area
+            GeometryReader { geometry in
+                ZStack {
+                    ForEach(Array(swipeDeckViewModel.visibleJobs.enumerated()), id: \.element.id) { index, job in
+                        JobCardView(
+                            job: job,
+                            onSwipe: { action in
+                                handleSwipeAction(action)
+                            },
+                            externalSwipeTrigger: index == 0 ? programmaticSwipeTrigger : nil,
+                            isInteractive: index == 0,
+                            onTap: {
+                                guard index == 0 else { return }
+                                // Set selectedJob - this will trigger fullScreenCover(item:)
+                                selectedJob = job
+                            }
+                        )
+                        .matchedGeometryEffect(id: job.id, in: cardNamespace)
+                        .frame(width: cardWidth, height: cardHeight)
+                        .scaleEffect(scaleForCard(at: index))
+                        .offset(y: offsetForCard(at: index))
+                        .zIndex(Double(maxVisibleCards - index))
+                        .opacity(opacityForCard(at: index))
+                        .allowsHitTesting(index == 0)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    
+                    // Expanded overlay moved to root overlay
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            
+            // Bottom buttons
+            BottomButtonsView(
+                onLike: { handleButtonSwipe(.like) },
+                onPass: { handleButtonSwipe(.dislike) },
+                onFavorite: { handleButtonSwipe(.favorite) },
+                isFavorited: swipeDeckViewModel.isCurrentJobFavorited(),
+                onUndo: swipeDeckViewModel.currentIndex > 0 || swipeDeckViewModel.hasLooped ? { handleButtonSwipe(.undo) } : nil
+            )
+        }
+
+        .overlay(alignment: .top) {
+            if showApplyToast {
+                ApplyToastView(text: "Отклик отправлен")
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(2000)
+            }
+        }
+        .onAppear {
+            updateJobsInViewModel(jobs, isInitialLoad: true)
+        }
+        .onChange(of: jobs) { oldJobs, newJobs in
+            updateJobsInViewModel(newJobs, isInitialLoad: false)
+        }
+        .onChange(of: programmaticSwipeTrigger) { oldValue, newValue in
+            // Reset trigger after it's been processed
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                programmaticSwipeTrigger = nil
+            }
+        }
+        .fullScreenCover(item: $selectedJob) { job in
+            // 🐞 Bug fix: Using item-based presentation prevents race condition
+            // Now the view only appears when selectedJob has a valid value
+            VacancyDetailFullScreen(
+                job: job,
+                isFavorited: swipeDeckViewModel.isCurrentJobFavorited(),
+                onDislike: {
+                    selectedJob = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        handleButtonSwipe(.dislike)
+                    }
+                },
+                onLike: {
+                    selectedJob = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        handleButtonSwipe(.like)
+                    }
+                    // Apply to job when liking from full-screen detail
+                    Task {
+                        do {
+                            _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil)
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                showApplyToast = true
+                            }
+                            // Auto-hide toast
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                                withAnimation(.easeInOut(duration: 0.25)) {
+                                    showApplyToast = false
+                                }
+                            }
+                        } catch {
+                            print("❌ Failed to apply to job: \(error)")
+                        }
+                    }
+                },
+                onFavorite: {
+                    swipeDeckViewModel.favoriteCurrentJob()
+                },
+                onDismiss: {
+                    selectedJob = nil
+                }
+            )
+        }
+    }
+    
+    // 🐞 Bug fix: Intelligent job updating method
+    private func updateJobsInViewModel(_ newJobs: [Job], isInitialLoad: Bool) {
+        defer {
+            previousJobs = newJobs
+        }
+        
+        if isInitialLoad {
+            // Initial load - use setJobs
+            swipeDeckViewModel.setJobs(newJobs)
+            swipeDeckViewModel.onAutoLoadMore = onAutoLoadMore
+            print("🔄 Initial load: \(newJobs.count) jobs")
+            return
+        }
+        
+        // Detect if this is an append operation (new jobs added to existing ones)
+        let isAppendOperation = detectAppendOperation(previousJobs: previousJobs, newJobs: newJobs)
+        
+        if isAppendOperation {
+            // Extract only the newly added jobs
+            let appendedJobs = Array(newJobs.suffix(newJobs.count - previousJobs.count))
+            swipeDeckViewModel.appendNewJobs(appendedJobs)
+            print("📈 Detected append: \(appendedJobs.count) new jobs added")
+        } else {
+            // Complete replacement - use setJobs
+            swipeDeckViewModel.setJobs(newJobs)
+            print("🔄 Complete replacement: \(newJobs.count) jobs")
+        }
+    }
+    
+    // 🐞 Bug fix: Detect if new jobs array is an append operation
+    private func detectAppendOperation(previousJobs: [Job], newJobs: [Job]) -> Bool {
+        // Must have more jobs than before
+        guard newJobs.count > previousJobs.count else { return false }
+        
+        // Must have previous jobs
+        guard !previousJobs.isEmpty else { return false }
+        
+        // Check if the beginning of newJobs matches previousJobs
+        let previousJobIds = previousJobs.map { $0.id }
+        let newJobsPrefix = Array(newJobs.prefix(previousJobs.count)).map { $0.id }
+        
+        return previousJobIds == newJobsPrefix
+    }
+    
+    // MARK: - Swipe Handling
+    
+    private func handleSwipeAction(_ action: SwipeAction) {
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+            swipeDeckViewModel.handleSwipe(action)
+        }
+    }
+    
+    private func handleButtonSwipe(_ action: SwipeAction) {
+        switch action {
+        case .like, .dislike:
+            // Trigger programmatic swipe animation on the top card (visual first)
+            programmaticSwipeTrigger = action
+            
+            // Apply business logic slightly after to keep animation in sync with gesture flow
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+                    swipeDeckViewModel.handleSwipe(action)
+                }
+            }
+            print("🎯 Button triggered \(action.emoji) \(action.description) - Animation starting")
+        case .favorite:
+            // Handle favorite action without moving to next job
+            swipeDeckViewModel.favoriteCurrentJob()
+            print("🎯 Button triggered ⭐ Favorite")
+        case .undo:
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+                swipeDeckViewModel.undoLastSwipe()
+            }
+            print("🎯 Button triggered ↶ Undo")
+        }
+    }
+    
+
+    
+    // MARK: - Card Styling Methods
+    
+    private func scaleForCard(at index: Int) -> CGFloat {
+        switch index {
+        case 0: return 1.0          // Top card - full size
+        case 1: return 0.95         // Second card - slightly smaller
+        case 2: return 0.9          // Third card - even smaller
+        default: return 0.85
+        }
+    }
+    
+    private func offsetForCard(at index: Int) -> CGFloat {
+        switch index {
+        case 0: return 0            // Top card - no offset
+        case 1: return 10           // Second card - slight offset
+        case 2: return 20           // Third card - more offset
+        default: return 30
+        }
+    }
+    
+    private func opacityForCard(at index: Int) -> Double {
+        switch index {
+        case 0: return 1.0          // Top card - fully visible
+        case 1: return 0.8          // Second card - slightly transparent
+        case 2: return 0.6          // Third card - more transparent
+        default: return 0.4
+        }
+    }
+    
+    // MARK: - Public Methods for External Button Controls (Legacy)
+    
+    func likeCurrentJob() {
+        handleButtonSwipe(.like)
+    }
+    
+    func dislikeCurrentJob() {
+        handleButtonSwipe(.dislike)
+    }
+    
+    func undoLastSwipe() {
+        handleButtonSwipe(.undo)
+    }
+    
+    // MARK: - Computed Properties
+    
+    var currentJob: Job? {
+        swipeDeckViewModel.currentJob
+    }
+    
+    var remainingJobs: Int {
+        swipeDeckViewModel.remainingJobs
+    }
+    
+    var hasJobs: Bool {
+        swipeDeckViewModel.hasJobs
+    }
+}
+
+// MARK: - Toast View
+private struct ApplyToastView: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "paperplane.fill").foregroundColor(.white)
+            Text(text)
+                .foregroundColor(.white)
+                .font(.subheadline)
+                .fontWeight(.semibold)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color.green.opacity(0.9))
+        .cornerRadius(12)
+        .padding(.top, 10)
+    }
+}
+
+
+
+#Preview {
+    @Previewable @Namespace var previewNamespace
+    SwipeDeckView(
+        jobs: [
+            Job(id: "1", title: "iOS Developer", company: "TechCorp", location: "SF", salary: "$120K", description: "Great role", companyDescription: "Tech company", requirements: [], responsibilities: []),
+            Job(id: "2", title: "Senior Engineer", company: "StartupXYZ", location: "Remote", salary: "$140K", description: "Amazing opportunity", companyDescription: "Startup company", requirements: [], responsibilities: []),
+            Job(id: "3", title: "Frontend Dev", company: "Design Studio", location: "NYC", salary: "$100K", description: "Creative role", companyDescription: "Design agency", requirements: [], responsibilities: [])
+        ],
+        cardNamespace: previewNamespace,
+        onAutoLoadMore: nil
+    )
+    .padding()
+} 

@@ -1,0 +1,408 @@
+//
+//  SwipeView.swift
+//  Job Swipe
+//
+//  Created by Vlad Kistenev on 16.07.2025.
+//
+
+import SwiftUI
+
+struct SwipeView: View {
+    @StateObject private var jobViewModel = JobViewModel()
+    @StateObject private var swipeDeckViewModel = SwipeDeckViewModel()
+    @EnvironmentObject private var oauthService: OAuthService
+    
+    // Expand-in-place state
+    @Namespace private var globalCardNamespace
+    @State private var expandedJobId: String?
+    @State private var isExpanded: Bool = false
+    
+    var body: some View {
+        NavigationView {
+            ZStack {
+                // Background gradient
+                LinearGradient(
+                    gradient: Gradient(colors: [Color.blue.opacity(0.1), Color.purple.opacity(0.1)]),
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .ignoresSafeArea()
+                
+                VStack(spacing: 16) {
+                    // Header with progress and auth controls
+                    VStack(spacing: 8) {
+                        // Top bar with title and refresh
+                        HStack {
+                            Text("Hirely")
+                                .font(.largeTitle)
+                                .fontWeight(.bold)
+                                .foregroundColor(.primary)
+                            
+                            Spacer()
+                            
+                            // Refresh button
+                            Button {
+                                jobViewModel.refreshJobs()
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.title2)
+                                    .foregroundColor(.blue)
+                            }
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.top)
+                    
+                    // Loop indicator
+                    if swipeDeckViewModel.hasLooped {
+                        loopIndicator
+                    }
+                    
+                    // Main content
+                    if jobViewModel.isLoading {
+                        LoadingView()
+                    } else if let errorMessage = jobViewModel.errorMessage {
+                        ErrorView(message: errorMessage) {
+                            jobViewModel.refreshJobs()
+                        }
+                    } else if jobViewModel.hasJobs {
+                        SwipeDeckView(
+                            jobs: jobViewModel.jobs,
+                            cardNamespace: globalCardNamespace,
+                            onAutoLoadMore: {
+                                // ✨ Auto-load more jobs when needed
+                                if jobViewModel.isAuthenticated && jobViewModel.hasMoreJobs && !jobViewModel.isLoading {
+                                    jobViewModel.loadMoreJobs()
+                                }
+                            }
+                        )
+                        .padding(.horizontal)
+                        // 🐞 Bug fix: Removed redundant onAppear and onChange since SwipeDeckView handles updates internally
+                    } else {
+                        EmptyStateView {
+                            jobViewModel.refreshJobs()
+                        }
+                    }
+                    
+                    Spacer()
+                }
+            }
+        }
+        .navigationTitle("Поиск")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(isExpanded ? .hidden : .visible, for: .tabBar)
+        .overlay {
+            // Full-screen expanded overlay
+            if isExpanded, let expandedId = expandedJobId, let job = jobViewModel.job(withId: expandedId) {
+                ZStack {
+                    // Full screen dim including status bar, nav, and tab bar
+                    Color.black.opacity(0.4)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea(.all, edges: .all)
+                        .onTapGesture { 
+                            closeExpanded()
+                        }
+                        .transition(.opacity)
+                        .zIndex(900)
+                    
+                    // Expanded card content
+                    GeometryReader { geometry in
+                    VStack(spacing: 0) {
+                            // Proper top safe area spacing (44pt minimum from system UI)
+                            Spacer(minLength: geometry.safeAreaInsets.top + 44)
+                        ExpandedJobCardContainer(
+                            job: job,
+                            namespace: globalCardNamespace,
+                            maxContainerHeight: min(UIScreen.main.bounds.height * 0.75, 650),
+                            isFavorited: swipeDeckViewModel.isCurrentJobFavorited(),
+                            onDislike: { 
+                                closeExpanded()
+                                // Handle dislike action
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                                    swipeDeckViewModel.handleSwipe(.dislike)
+                                }
+                            },
+                            onLike: { 
+                                closeExpanded()
+                                // Handle like + apply
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                                    swipeDeckViewModel.handleSwipe(.like)
+                                }
+                                Task {
+                                    do {
+                                        _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil)
+                                        // Could show apply toast here if needed
+                                    } catch {
+                                        print("❌ Failed to apply to job: \(error)")
+                                    }
+                                }
+                            },
+                            onFavorite: { 
+                                swipeDeckViewModel.favoriteCurrentJob()
+                            },
+                            onClose: { 
+                                closeExpanded()
+                            }
+                        )
+                        .zIndex(1000)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.scale.combined(with: .opacity))
+                    .zIndex(1001)
+                }
+                
+                // Bottom action buttons for expanded view - COMPLETELY ISOLATED
+                if isExpanded {
+                    GeometryReader { screenGeometry in
+                        VStack {
+                            Spacer()
+                            
+                            // Completely isolated action panel
+                            HStack {
+                                Spacer()
+                                
+                                // Fixed-width panel with exact spacing control
+                                HStack(spacing: 20) { // Fixed 20pt spacing - no expansion
+                                    // Back button
+                                    Button(action: {
+                                        closeExpanded()
+                                    }) {
+                                        Image(systemName: "chevron.left")
+                                            .font(.title)
+                                            .fontWeight(.bold)
+                                            .foregroundColor(.primary)
+                                            .frame(width: 56, height: 56)
+                                            .background(
+                                                Circle()
+                                                    .fill(Color(.systemBackground))
+                                                    .overlay(
+                                                        Circle()
+                                                            .stroke(Color.primary.opacity(0.2), lineWidth: 2)
+                                                    )
+                                            )
+                                    }
+                                    .buttonStyle(PlainButtonStyle())
+                                
+                                // Dislike button
+                                Button(action: {
+                                    closeExpanded()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                                        swipeDeckViewModel.handleSwipe(.dislike)
+                                    }
+                                }) {
+                                    Image(systemName: "xmark")
+                                        .font(.title)
+                                        .fontWeight(.bold)
+                                        .foregroundColor(.red)
+                                        .frame(width: 56, height: 56)
+                                        .background(
+                                            Circle()
+                                                .fill(Color.red.opacity(0.1))
+                                                .overlay(
+                                                    Circle()
+                                                        .stroke(Color.red.opacity(0.3), lineWidth: 2)
+                                                )
+                                        )
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                                
+                                // Favorite button
+                                Button(action: {
+                                    swipeDeckViewModel.favoriteCurrentJob()
+                                }) {
+                                    Image(systemName: swipeDeckViewModel.isCurrentJobFavorited() ? "star.fill" : "star")
+                                        .font(.title)
+                                        .fontWeight(.bold)
+                                        .foregroundColor(.yellow)
+                                        .frame(width: 56, height: 56)
+                                        .background(
+                                            Circle()
+                                                .fill(Color.yellow.opacity(0.1))
+                                                .overlay(
+                                                    Circle()
+                                                        .stroke(Color.yellow.opacity(0.3), lineWidth: 2)
+                                                )
+                                        )
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                                
+                                // Like button
+                                Button(action: {
+                                    closeExpanded()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                                        swipeDeckViewModel.handleSwipe(.like)
+                                    }
+                                    Task {
+                                        do {
+                                            _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil)
+                                        } catch {
+                                            print("❌ Failed to apply to job: \(error)")
+                                        }
+                                    }
+                                }) {
+                                    Image(systemName: "heart.fill")
+                                        .font(.title)
+                                        .foregroundColor(.green)
+                                        .frame(width: 56, height: 56)
+                                        .background(
+                                            Circle()
+                                                .fill(Color.green.opacity(0.1))
+                                                .overlay(
+                                                    Circle()
+                                                        .stroke(Color.green.opacity(0.3), lineWidth: 2)
+                                                )
+                                        )
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                                }
+                                .frame(maxWidth: min(288, screenGeometry.size.width - 32)) // Exact width: 4×56 + 3×20 = 284pt + 4pt buffer
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
+                                
+                                Spacer()
+                            }
+                            .padding(.bottom, 12 + screenGeometry.safeAreaInsets.bottom)
+                        }
+                    }
+                    .background(
+                        // Gradient background for better visibility
+                        LinearGradient(
+                            gradient: Gradient(colors: [
+                                Color.black.opacity(0),
+                                Color.black.opacity(0.3),
+                                Color.black.opacity(0.6)
+                            ]),
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 120)
+                        .allowsHitTesting(false)
+                    )
+                    .zIndex(1002)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea(.all, edges: .all)
+            }
+        }
+        .onAppear {
+            // 🐞 Bug fix: Always try to load jobs if we don't have any and are authenticated
+            if !jobViewModel.hasJobs && !jobViewModel.isLoading {
+                if jobViewModel.isAuthenticated {
+                    jobViewModel.loadJobs()
+                } else {
+                    // Clear any previous error messages when not authenticated
+                    jobViewModel.clearError()
+                }
+            }
+        }
+        .onChange(of: jobViewModel.isAuthenticated) { _, isAuthenticated in
+            // 🐞 Bug fix: Load jobs when authentication status changes to true
+            if isAuthenticated {
+                jobViewModel.ensureJobsLoaded()
+            }
+        }
+    }
+    
+    // MARK: - Helper Methods
+    
+    private func closeExpanded() {
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) {
+            isExpanded = false
+            expandedJobId = nil
+        }
+        // Notify SwipeDeckView to reset its state
+        NotificationCenter.default.post(name: NSNotification.Name("ResetExpandedState"), object: nil)
+    }
+    
+    // MARK: - Loop Indicator
+    
+    @ViewBuilder
+    private var loopIndicator: some View {
+        HStack {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .foregroundColor(.orange)
+            Text("Вы просмотрели все вакансии! Показываем их снова.")
+                .font(.subheadline)
+                .foregroundColor(.orange)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.1))
+        .cornerRadius(20)
+        .transition(.scale.combined(with: .opacity))
+        .animation(.spring(response: 0.5, dampingFraction: 0.8), value: swipeDeckViewModel.hasLooped)
+    }
+}
+
+// MARK: - Supporting Views
+
+struct LoadingView: View {
+    var body: some View {
+        VStack(spacing: 16) {
+            ProgressView()
+                .scaleEffect(1.5)
+            Text("Загружаем отличные вакансии...")
+                .font(.headline)
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct ErrorView: View {
+    let message: String
+    let retry: () -> Void
+    
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 50))
+                .foregroundColor(.orange)
+            
+            Text("Упс!")
+                .font(.title)
+                .fontWeight(.bold)
+            
+            Text(message)
+                .font(.body)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal)
+            
+            Button("Попробовать снова") {
+                retry()
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct EmptyStateView: View {
+    let reload: () -> Void
+    
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 50))
+                .foregroundColor(.blue)
+            
+            Text("Найдём вам что-то подходящее!")
+                .font(.title2)
+                .fontWeight(.semibold)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal)
+            
+            Button("Начать поиск") {
+                reload()
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+#Preview {
+    SwipeView()
+        .environmentObject(OAuthService.shared)
+} 
