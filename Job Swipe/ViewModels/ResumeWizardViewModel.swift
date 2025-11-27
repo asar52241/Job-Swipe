@@ -507,27 +507,39 @@ class ResumeWizardViewModel: ObservableObject {
 
         Task {
             do {
-                // 🐞 Bug fix: Combine educations from profile with user-added educations
-                // For existing educations, use ONLY the ID (not full data)
+                // 🐞 Bug fix: Add educations from profile, but prevent duplicates
                 let selectedProfileEducations = educationsFromProfile.filter { selectedEducationsFromProfile.contains($0.id) }
 
-                // Convert selected profile educations to EducationEntry format with ID reference
+                print("ℹ️ User selected \(selectedProfileEducations.count) education(s) from profile")
+                print("ℹ️ Already in wizardData: \(wizardData.educationItems.count) education(s)")
+
+                // Add selected profile educations to wizardData
+                // BUT: check for duplicates by name+year to avoid sending same education twice
                 for profileEducation in selectedProfileEducations {
-                    // Use existingEducationId to reference existing HH education
+                    // Check if already exists in wizardData (by name AND year)
+                    let isDuplicate = wizardData.educationItems.contains { existing in
+                        existing.institutionName.lowercased() == profileEducation.name.lowercased() &&
+                        existing.graduationYear == profileEducation.year
+                    }
+
+                    if isDuplicate {
+                        print("⚠️ Skipping duplicate: \(profileEducation.name) (\(profileEducation.year ?? 0))")
+                        continue
+                    }
+
+                    // Add to wizardData with full data (not just ID)
                     var entry = EducationEntry()
-                    entry.existingEducationId = profileEducation.id  // Set the HH ID
-                    // Full fields are ignored when existingEducationId is set
-                    entry.institutionName = profileEducation.name  // For display purposes only
-                    entry.faculty = profileEducation.faculty ?? ""
+                    entry.existingEducationId = profileEducation.id  // Mark as from profile (for tracking)
+                    entry.institutionName = profileEducation.name
+                    entry.faculty = profileEducation.organization ?? ""
                     entry.specialization = profileEducation.result ?? ""
                     entry.graduationYear = profileEducation.year
 
-                    // Add to wizardData temporarily for submission
-                    // Check by ID to avoid duplicates
-                    if !wizardData.educationItems.contains(where: { $0.existingEducationId == entry.existingEducationId }) {
-                        wizardData.educationItems.append(entry)
-                    }
+                    wizardData.educationItems.append(entry)
+                    print("✅ Added from profile: \(entry.institutionName) (\(entry.graduationYear ?? 0))")
                 }
+
+                print("📊 Total education items to send: \(wizardData.educationItems.count)")
 
                 let resumeData = wizardData.toAPIFormat()
 

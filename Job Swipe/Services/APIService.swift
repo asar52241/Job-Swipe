@@ -516,21 +516,28 @@ class APIService {
 
             // 3. Transform ResumeEducationItem → EducationFromProfile
             for item in primaryItems {
-                // 🐞 Bug fix: Use actual HH.ru ID if available, otherwise create fallback ID
-                // IMPORTANT: For existing education, item.id should be present
-                guard let educationId = item.id else {
-                    print("⚠️ Education item missing ID, skipping: \(item.name)")
+                // Create deduplication key from name + year
+                // Use ID if available, otherwise fallback to name+year
+                let deduplicationKey: String
+                if let educationId = item.id, !educationId.isEmpty {
+                    deduplicationKey = educationId
+                } else {
+                    // Fallback: deduplicate by name + year
+                    deduplicationKey = "\(item.name)_\(item.year ?? 0)"
+                }
+
+                // Skip if already added (deduplication)
+                if educationDict[deduplicationKey] != nil {
+                    print("⚠️ Skipping duplicate education: \(item.name)")
                     continue
                 }
 
-                // Skip if already added (deduplication by real HH ID)
-                if educationDict[educationId] != nil {
-                    continue
-                }
+                // Use ID if available, otherwise use deduplication key
+                let finalId = item.id ?? deduplicationKey
 
-                // Transform to EducationFromProfile format with real IDs
+                // Transform to EducationFromProfile format
                 let educationEntry = EducationFromProfile(
-                    id: educationId,
+                    id: finalId,
                     name: item.name,
                     nameId: item.nameId,
                     organization: item.organization,
@@ -542,7 +549,7 @@ class APIService {
                     form: nil // form not available in ResumeEducationItem
                 )
 
-                educationDict[educationId] = educationEntry
+                educationDict[deduplicationKey] = educationEntry
             }
         }
 

@@ -171,40 +171,41 @@ class ResumeWizardData: ObservableObject {
         // Education
         if let level = educationLevel {
             // 🐞 Bug fix: education.level must include both id and name
-            // 🐞 Bug fix: education.primary is REQUIRED (even if empty array)
-            // 🐞 Bug fix: For existing education from profile, send only {"id": "..."} to avoid duplication
             let education: [String: Any] = [
                 "level": [
                     "id": level.id,
                     "name": level.name
                 ],
-                "primary": educationItems.map { item -> [String: Any] in
-                    // Check if this is existing education from profile
-                    if let existingId = item.existingEducationId {
-                        // 🐞 CRITICAL: Existing education - send ONLY the ID
-                        // This prevents duplicate education entries on HH.ru
-                        print("📚 Using existing education ID: \(existingId)")
-                        return ["id": existingId]
-                    } else {
-                        // 🐞 New education: send full data (no ID)
-                        // Validation: ensure we're not accidentally sending both ID and fields
-                        assert(item.existingEducationId == nil, "❌ VALIDATION ERROR: Cannot send both ID and full education fields")
-
-                        var entry: [String: Any] = [
-                            "name": item.institutionName
-                        ]
-                        if !item.faculty.isEmpty {
-                            entry["organization"] = item.faculty
-                        }
-                        if !item.specialization.isEmpty {
-                            entry["result"] = item.specialization
-                        }
-                        if let year = item.graduationYear {
-                            entry["year"] = year
-                        }
-                        print("📚 Creating new education: \(item.institutionName)")
-                        return entry
+                "primary": educationItems.compactMap { item -> [String: Any]? in
+                    // 🐞 CRITICAL: Check if this is education from profile
+                    // If ALL educations are from profile, we might be creating duplicates
+                    if item.existingEducationId != nil {
+                        // This education already exists in user's HH.ru profile
+                        // Option 1: Don't send it at all (return nil)
+                        // Option 2: Send it anyway and HH.ru will deduplicate
+                        //
+                        // Testing: Let's try NOT sending education from profile
+                        print("⚠️ Skipping education from profile (already exists): \(item.institutionName)")
+                        return nil
                     }
+
+                    // Only send NEW education that user manually entered
+                    var entry: [String: Any] = [
+                        "name": item.institutionName
+                    ]
+
+                    if !item.faculty.isEmpty {
+                        entry["organization"] = item.faculty
+                    }
+                    if !item.specialization.isEmpty {
+                        entry["result"] = item.specialization
+                    }
+                    if let year = item.graduationYear {
+                        entry["year"] = year
+                    }
+
+                    print("📚 Adding NEW education: \(item.institutionName) (\(item.graduationYear ?? 0))")
+                    return entry
                 }
             ]
 
