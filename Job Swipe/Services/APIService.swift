@@ -54,17 +54,52 @@ class APIService {
     }
     
     /// Fetch vacancies recommended for a particular resume (approximates HH card recommendations)
+    /// Uses 8-tier cascade filtering:
+    /// - Tier 0 (Priority): HH personalized recommendations via /resumes/{id}/similar_vacancies
+    /// - Tiers 1-7: Fallback search via /vacancies with progressively relaxed filters
     func loadJobsForResume(resumeId: String, page: Int = 0, perPage: Int = 20) async throws -> JobSearchResponse {
+
+        // ============================================
+        // TIER 0: HH Personalized Recommendations (Priority)
+        // Uses dedicated endpoint for applicant recommendations
+        // ============================================
+        do {
+            let tier0QueryItems: [URLQueryItem] = [
+                URLQueryItem(name: "page", value: String(page)),
+                URLQueryItem(name: "per_page", value: String(min(perPage, 50))) // similar_vacancies max is 50
+            ]
+
+            let response: JobSearchResponse = try await performAuthenticatedRequest(
+                endpoint: "/resumes/\(resumeId)/similar_vacancies",
+                queryItems: tier0QueryItems,
+                responseType: JobSearchResponse.self
+            )
+
+            if response.found > 0 || !response.items.isEmpty {
+                print("✅ Found jobs at Tier #0 (similar_vacancies) with \(response.items.count) items (found=\(response.found))")
+                return response
+            } else {
+                print("ℹ️ No results at Tier #0 (similar_vacancies), falling back to tiers 1-7...")
+            }
+        } catch {
+            // Tier 0 failed (e.g., endpoint not available, auth issue) - continue to fallback tiers
+            print("⚠️ Tier #0 (similar_vacancies) failed: \(error). Falling back to tiers 1-7...")
+        }
+
+        // ============================================
+        // TIERS 1-7: Fallback cascade via /vacancies
+        // ============================================
+
         // Get resume details to extract area/experience/title
         let resume = try await getResumeDetails(id: resumeId)
-        
+
         // Build base items used in all queries
         let base: [URLQueryItem] = [
             URLQueryItem(name: "page", value: String(page)),
             URLQueryItem(name: "per_page", value: String(min(perPage, 100))),
             URLQueryItem(name: "order_by", value: "relevance")
         ]
-        
+
         // Preferred filters extracted from resume
         var roleOrSpec: [URLQueryItem] = []
         if let roles = resume.professionalRoles, !roles.isEmpty {
@@ -76,20 +111,20 @@ class APIService {
                 roleOrSpec.append(URLQueryItem(name: "specialization", value: spec.id))
             }
         }
-        
+
         var areaItems: [URLQueryItem] = []
         if let areaId = resume.area?.id {
             areaItems.append(URLQueryItem(name: "area", value: String(areaId)))
         }
-        
+
         var expItems: [URLQueryItem] = []
         if let expId = resume.experience?.id {
             expItems.append(URLQueryItem(name: "experience", value: expId))
         }
-        
+
         let resumeItem = [URLQueryItem(name: "resume", value: resumeId)]
         let textItem = resume.title.isEmpty ? [] : [URLQueryItem(name: "text", value: resume.title)]
-        
+
         // Construct fallback tiers (from strict → relaxed)
         let tiers: [[URLQueryItem]] = [
             // 1) Role/Spec + Area + Experience + Resume (no text)
@@ -107,7 +142,7 @@ class APIService {
             // 7) Area + Experience only (very broad)
             base + areaItems + expItems
         ]
-        
+
         // Try each tier until we get a non-empty result
         var lastResponse: JobSearchResponse? = nil
         for (index, items) in tiers.enumerated() {
@@ -129,7 +164,7 @@ class APIService {
                 print("❌ Error at tier #\(index + 1): \(error)")
             }
         }
-        
+
         // If all tiers failed or returned empty, return the last response or an empty placeholder
         if let last = lastResponse {
             return last
@@ -241,7 +276,7 @@ class APIService {
     /// Fetches detailed resume information by ID
     func getResumeDetails(id: String) async throws -> Resume {
         let endpoint = "/resumes/\(id)"
-        
+
         return try await performAuthenticatedRequest(
             endpoint: endpoint,
             queryItems: [],
@@ -249,7 +284,274 @@ class APIService {
         )
     }
 
-    
+    // MARK: - Dictionaries & Suggestions
+
+    /// Fetches professional roles dictionary from HH.ru API
+    func getProfessionalRoles() async throws -> [ProfessionalRoleItem] {
+        let endpoint = "/professional_roles"
+
+        struct RolesResponse: Codable {
+            let categories: [ProfessionalRoleItem]
+        }
+
+        let response: RolesResponse = try await performUnauthenticatedRequest(
+            endpoint: endpoint,
+            queryItems: [],
+            responseType: RolesResponse.self
+        )
+
+        return response.categories
+    }
+
+    /// Fetches areas (cities/regions) dictionary from HH.ru API
+    func getAreas() async throws -> [AreaItem] {
+        let endpoint = "/areas"
+
+        // Areas endpoint returns array directly
+        return try await performUnauthenticatedRequest(
+            endpoint: endpoint,
+            queryItems: [],
+            responseType: [AreaItem].self
+        )
+    }
+
+    /// Fetches common dictionaries (education levels, citizenship, etc.)
+    func getDictionaries() async throws -> DictionariesResponse {
+        let endpoint = "/dictionaries"
+
+        return try await performUnauthenticatedRequest(
+            endpoint: endpoint,
+            queryItems: [],
+            responseType: DictionariesResponse.self
+        )
+    }
+
+    /// Fetches citizenship list (countries) from HH.ru API
+    /// Note: Citizenship is NOT in /dictionaries, it's in /areas/countries
+    func getCitizenships() async throws -> [CitizenshipItem] {
+        let endpoint = "/areas/countries"
+
+        // Areas/countries endpoint returns array of countries directly
+        return try await performUnauthenticatedRequest(
+            endpoint: endpoint,
+            queryItems: [],
+            responseType: [CitizenshipItem].self
+        )
+    }
+
+    /// Fetches skill suggestions based on text input
+    func getSkillSuggestions(text: String) async throws -> [SkillSuggestion] {
+        let endpoint = "/suggests/skill_set"
+
+        let queryItems = [
+            URLQueryItem(name: "text", value: text)
+        ]
+
+        struct SuggestResponse: Codable {
+            let items: [SkillSuggestion]
+        }
+
+        let response: SuggestResponse = try await performUnauthenticatedRequest(
+            endpoint: endpoint,
+            queryItems: queryItems,
+            responseType: SuggestResponse.self
+        )
+
+        return response.items
+    }
+
+    /// Fetches position (profession) suggestions based on text input
+    func getPositionSuggestions(text: String) async throws -> [SkillSuggestion] {
+        let endpoint = "/suggests/positions"
+
+        let queryItems = [
+            URLQueryItem(name: "text", value: text)
+        ]
+
+        struct SuggestResponse: Codable {
+            let items: [SkillSuggestion]
+        }
+
+        let response: SuggestResponse = try await performUnauthenticatedRequest(
+            endpoint: endpoint,
+            queryItems: queryItems,
+            responseType: SuggestResponse.self
+        )
+
+        return response.items
+    }
+
+    /// Fetches user profile information
+    func getUserProfile() async throws -> UserProfile {
+        let endpoint = "/me"
+
+        return try await performAuthenticatedRequest(
+            endpoint: endpoint,
+            queryItems: [],
+            responseType: UserProfile.self
+        )
+    }
+
+    // MARK: - Resume Creation
+
+    /// Creates a new resume on HH.ru
+    func createResume(data: [String: Any]) async throws -> CreateResumeResponse {
+        let endpoint = "/resumes"
+
+        return try await performPOSTRequest(
+            endpoint: endpoint,
+            body: data,
+            responseType: CreateResumeResponse.self
+        )
+    }
+
+    /// Publishes a resume (makes it visible to employers)
+    /// - Parameter resumeId: The ID of the resume to publish
+    /// - Returns: Void on success (204 No Content)
+    func publishResume(resumeId: String) async throws {
+        let endpoint = "/resumes/\(resumeId)/publish"
+
+        // Build URL
+        guard let url = URL(string: baseURL + endpoint) else {
+            throw APIError.invalidURL
+        }
+
+        // Get valid access token
+        let accessToken: String
+        do {
+            accessToken = try await oauthService.ensureValidToken()
+        } catch {
+            throw APIError.authenticationRequired
+        }
+
+        // Create request
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("JobSwipe/1.0", forHTTPHeaderField: "User-Agent")
+
+        print("➡️ REQUEST: POST \(url.absoluteString)")
+
+        // Perform request
+        let (_, response) = try await URLSession.shared.data(for: request)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+
+        print("⬅️ RESPONSE: \(httpResponse.statusCode)")
+
+        // Handle response
+        switch httpResponse.statusCode {
+        case 204:
+            print("✅ Resume published successfully")
+            return
+
+        case 400:
+            print("❌ Cannot publish: resume is incorrect")
+            throw APIError.httpError(400)
+
+        case 403:
+            print("❌ Cannot publish: forbidden")
+            throw APIError.forbidden
+
+        case 429:
+            print("⚠️ Cannot publish: too many requests (rate limited)")
+            throw APIError.rateLimitExceeded
+
+        default:
+            print("❌ Unexpected status code: \(httpResponse.statusCode)")
+            throw APIError.httpError(httpResponse.statusCode)
+        }
+    }
+
+    /// Gets resume creation conditions (required fields, etc.)
+    func getResumeConditions() async throws -> ResumeConditionsResponse {
+        let endpoint = "/resumes/conditions"
+
+        return try await performAuthenticatedRequest(
+            endpoint: endpoint,
+            queryItems: [],
+            responseType: ResumeConditionsResponse.self
+        )
+    }
+
+    /// Gets conditions for a specific resume (check if ready to publish)
+    /// - Parameter resumeId: The ID of the resume to check
+    /// - Returns: Resume conditions including ready_to_publish flag and incomplete fields
+    func getResumeConditions(resumeId: String) async throws -> ResumeConditionsResponse {
+        let endpoint = "/resumes/\(resumeId)/conditions"
+
+        return try await performAuthenticatedRequest(
+            endpoint: endpoint,
+            queryItems: [],
+            responseType: ResumeConditionsResponse.self
+        )
+    }
+
+    /// Loads education entries from user's existing resumes
+    /// Returns empty array if user has no resumes or resumes have no education
+    func loadEducationFromResumes() async throws -> [EducationFromProfile] {
+        print("📚 Loading education from user's existing resumes...")
+
+        // 1. Load user's resumes
+        let resumeList = try await loadResumes(page: 0, perPage: 20)
+
+        guard !resumeList.items.isEmpty else {
+            print("ℹ️ User has no resumes, returning empty education list")
+            return []
+        }
+
+        print("ℹ️ Found \(resumeList.items.count) resume(s), extracting education...")
+
+        // 2. Collect all education items from all resumes
+        var educationDict: [String: EducationFromProfile] = [:]
+
+        for resume in resumeList.items {
+            guard let education = resume.education,
+                  let primaryItems = education.primary else {
+                continue
+            }
+
+            // 3. Transform ResumeEducationItem → EducationFromProfile
+            for item in primaryItems {
+                // 🐞 Bug fix: Use actual HH.ru ID if available, otherwise create fallback ID
+                // IMPORTANT: For existing education, item.id should be present
+                guard let educationId = item.id else {
+                    print("⚠️ Education item missing ID, skipping: \(item.name)")
+                    continue
+                }
+
+                // Skip if already added (deduplication by real HH ID)
+                if educationDict[educationId] != nil {
+                    continue
+                }
+
+                // Transform to EducationFromProfile format with real IDs
+                let educationEntry = EducationFromProfile(
+                    id: educationId,
+                    name: item.name,
+                    nameId: item.nameId,
+                    organization: item.organization,
+                    organizationId: item.organizationId,
+                    result: item.result,
+                    resultId: item.resultId,
+                    year: item.year,
+                    faculty: item.organization, // organization maps to faculty
+                    form: nil // form not available in ResumeEducationItem
+                )
+
+                educationDict[educationId] = educationEntry
+            }
+        }
+
+        let result = Array(educationDict.values)
+        print("✅ Extracted \(result.count) unique education(s) from resumes")
+
+        return result
+    }
+
     // MARK: - Private Methods
     
     private func performPOSTRequest<T: Codable>(
@@ -258,12 +560,12 @@ class APIService {
         responseType: T.Type,
         retryCount: Int = 0
     ) async throws -> T {
-        
+
         // Build URL
         guard let url = URL(string: baseURL + endpoint) else {
             throw APIError.invalidURL
         }
-        
+
         // Get valid access token
         let accessToken: String
         do {
@@ -271,7 +573,7 @@ class APIService {
         } catch {
             throw APIError.authenticationRequired
         }
-        
+
         // Create request
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -279,25 +581,68 @@ class APIService {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("JobSwipe/1.0", forHTTPHeaderField: "User-Agent")
-        
+
         // Set request body
+        let bodyData: Data
         do {
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            bodyData = try JSONSerialization.data(withJSONObject: body)
+            request.httpBody = bodyData
         } catch {
             throw APIError.decodingFailed(error)
         }
-        
+
+        // 📝 LOG REQUEST
+        print("➡️ REQUEST: POST \(url.absoluteString)")
+        if let bodyString = String(data: bodyData, encoding: .utf8) {
+            if let prettyData = try? JSONSerialization.jsonObject(with: bodyData),
+               let prettyPrinted = try? JSONSerialization.data(withJSONObject: prettyData, options: .prettyPrinted),
+               let prettyString = String(data: prettyPrinted, encoding: .utf8) {
+                print("📦 BODY:\n\(prettyString)")
+            } else {
+                print("📦 BODY: \(bodyString)")
+            }
+        }
+
         // Perform request
         let (data, response) = try await URLSession.shared.data(for: request)
-        
+
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
         }
-        
+
+        // 📝 LOG RESPONSE
+        print("⬅️ RESPONSE: \(httpResponse.statusCode)")
+        if let responseString = String(data: data, encoding: .utf8) {
+            if let prettyData = try? JSONSerialization.jsonObject(with: data),
+               let prettyPrinted = try? JSONSerialization.data(withJSONObject: prettyData, options: .prettyPrinted),
+               let prettyString = String(data: prettyPrinted, encoding: .utf8) {
+                print("📥 RAW RESPONSE:\n\(prettyString)")
+            } else {
+                print("📥 RAW RESPONSE: \(responseString)")
+            }
+        }
+
         // Handle HTTP errors
         switch httpResponse.statusCode {
         case 200...299:
             // Success - decode response
+            // 🐞 Bug fix: Handle empty response body (201 Created with Location header)
+            if data.isEmpty || data.count < 10 {
+                print("⚠️ Empty or very small response body (\(data.count) bytes), checking Location header...")
+
+                // Try to extract ID from Location header for resume creation
+                if let locationURL = httpResponse.value(forHTTPHeaderField: "Location"),
+                   let url = URL(string: locationURL),
+                   let lastComponent = url.pathComponents.last,
+                   responseType == CreateResumeResponse.self {
+                    print("✅ Extracted resume ID from Location: \(lastComponent)")
+                    let response = CreateResumeResponse(id: lastComponent, alternateUrl: locationURL)
+                    return response as! T
+                }
+
+                print("❌ No Location header found or incompatible response type")
+            }
+
             do {
                 let decoder = JSONDecoder()
                 decoder.dateDecodingStrategy = .iso8601
@@ -305,7 +650,7 @@ class APIService {
             } catch {
                 throw APIError.decodingFailed(error)
             }
-            
+
         case 401:
             // Unauthorized - token might be expired
             if retryCount < 1 {
@@ -392,7 +737,63 @@ class APIService {
             throw APIError.httpError(httpResponse.statusCode)
         }
     }
-    
+
+    /// Performs a request without authentication (for public endpoints like dictionaries)
+    private func performUnauthenticatedRequest<T: Codable>(
+        endpoint: String,
+        queryItems: [URLQueryItem],
+        responseType: T.Type
+    ) async throws -> T {
+
+        // Build URL
+        guard var urlComponents = URLComponents(string: baseURL + endpoint) else {
+            throw APIError.invalidURL
+        }
+
+        if !queryItems.isEmpty {
+            urlComponents.queryItems = queryItems
+        }
+
+        guard let url = urlComponents.url else {
+            throw APIError.invalidURL
+        }
+
+        // Create request
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("JobSwipe/1.0", forHTTPHeaderField: "User-Agent")
+
+        // Perform request
+        let (data, response) = try await URLSession.shared.data(for: request)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+
+        // Handle HTTP errors
+        switch httpResponse.statusCode {
+        case 200...299:
+            // Success - decode response
+            do {
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                return try decoder.decode(responseType, from: data)
+            } catch {
+                throw APIError.decodingFailed(error)
+            }
+
+        case 429:
+            throw APIError.rateLimitExceeded
+
+        case 500...599:
+            throw APIError.serverError(httpResponse.statusCode)
+
+        default:
+            throw APIError.httpError(httpResponse.statusCode)
+        }
+    }
+
     private func performAuthenticatedRequest<T: Codable>(
         endpoint: String,
         queryItems: [URLQueryItem],
@@ -427,14 +828,37 @@ class APIService {
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("JobSwipe/1.0", forHTTPHeaderField: "User-Agent")
-        
+
+        // 📝 LOG REQUEST
+        print("➡️ REQUEST: GET \(url.absoluteString)")
+
         // Perform request
         let (data, response) = try await URLSession.shared.data(for: request)
-        
+
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
         }
-        
+
+        // 📝 LOG RESPONSE
+        print("⬅️ RESPONSE: \(httpResponse.statusCode)")
+        if let responseString = String(data: data, encoding: .utf8) {
+            // 🐞 Bug fix: For critical endpoints, log full response to debug education structure
+            if endpoint.contains("/conditions") || endpoint.contains("/resumes/") && !endpoint.contains("/similar_vacancies") {
+                // Log full response for resume-related endpoints
+                if let jsonData = try? JSONSerialization.jsonObject(with: data),
+                   let prettyPrinted = try? JSONSerialization.data(withJSONObject: jsonData, options: .prettyPrinted),
+                   let prettyString = String(data: prettyPrinted, encoding: .utf8) {
+                    print("📥 FULL RESPONSE:\n\(prettyString)")
+                } else {
+                    print("📥 RAW RESPONSE:\n\(responseString)")
+                }
+            } else {
+                // Only log first 500 chars for other GET requests to avoid spam
+                let preview = responseString.prefix(500)
+                print("📥 RAW RESPONSE (preview): \(preview)\(responseString.count > 500 ? "..." : "")")
+            }
+        }
+
         // Handle HTTP errors
         switch httpResponse.statusCode {
         case 200...299:
@@ -444,9 +868,13 @@ class APIService {
                 decoder.dateDecodingStrategy = .iso8601
                 return try decoder.decode(responseType, from: data)
             } catch {
+                print("❌ DECODING ERROR: \(error)")
+                if let responseString = String(data: data, encoding: .utf8) {
+                    print("📄 Full response for debugging:\n\(responseString)")
+                }
                 throw APIError.decodingFailed(error)
             }
-            
+
         case 401:
             // Unauthorized - token might be expired
             if retryCount < 1 {
@@ -680,5 +1108,132 @@ enum APIError: LocalizedError {
         case .httpError(let code):
             return "HTTP error: \(code)"
         }
+    }
+}
+
+// MARK: - User Profile
+
+/// User profile from HH.ru API (/me endpoint)
+struct UserProfile: Codable {
+    let id: String?
+    let firstName: String?
+    let lastName: String?
+    let middleName: String?
+    let email: String?
+    let phone: String?
+    let isApplicant: Bool?
+    let isEmployer: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case firstName = "first_name"
+        case lastName = "last_name"
+        case middleName = "middle_name"
+        case email, phone
+        case isApplicant = "is_applicant"
+        case isEmployer = "is_employer"
+    }
+}
+
+// MARK: - Resume Conditions
+
+/// Response for resume creation conditions
+struct ResumeConditionsResponse: Codable {
+    let readyToPublish: Bool?
+    let canPublish: Bool?
+    let fields: [String: FieldCondition]?
+    let requiredFields: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case readyToPublish = "ready_to_publish"
+        case canPublish = "can_publish"
+        case fields
+        case requiredFields = "required_fields"
+    }
+
+    /// Get list of incomplete required fields
+    func incompleteRequiredFields() -> [String] {
+        guard let fields = fields else { return [] }
+
+        return fields.compactMap { key, condition in
+            if (condition.required ?? false) && !(condition.completed ?? false) {
+                return key
+            }
+            return nil
+        }
+    }
+
+    /// Check if resume is ready for publication
+    var isReadyToPublish: Bool {
+        // Try both possible field names from HH API
+        if let ready = readyToPublish {
+            return ready
+        }
+        if let canPub = canPublish {
+            return canPub
+        }
+        // Fallback: check if all required fields are completed
+        return incompleteRequiredFields().isEmpty
+    }
+}
+
+struct FieldCondition: Codable {
+    let required: Bool?
+    let completed: Bool?
+    let minLength: Int?
+    let maxLength: Int?
+    let minCount: Int?
+    let maxCount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case required
+        case completed
+        case minLength = "min_length"
+        case maxLength = "max_length"
+        case minCount = "min_count"
+        case maxCount = "max_count"
+    }
+}
+
+// MARK: - Education From Profile
+
+struct EducationFromProfile: Codable, Identifiable, Equatable {
+    // 🐞 Bug fix: Use real HH.ru education ID instead of computed ID
+    let id: String  // Real ID from HH.ru API
+    let name: String
+    let nameId: String?  // ID of educational institution
+    let organization: String?
+    let organizationId: String?  // ID of faculty/organization
+    let result: String?
+    let resultId: String?  // ID of specialization
+    let year: Int?
+    let faculty: String?
+    let form: String?
+
+    // Explicit initializer for manual creation
+    init(id: String, name: String, nameId: String? = nil, organization: String? = nil, organizationId: String? = nil, result: String? = nil, resultId: String? = nil, year: Int? = nil, faculty: String? = nil, form: String? = nil) {
+        self.id = id
+        self.name = name
+        self.nameId = nameId
+        self.organization = organization
+        self.organizationId = organizationId
+        self.result = result
+        self.resultId = resultId
+        self.year = year
+        self.faculty = faculty
+        self.form = form
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case nameId = "name_id"
+        case organization
+        case organizationId = "organization_id"
+        case result
+        case resultId = "result_id"
+        case year
+        case faculty
+        case form
     }
 } 

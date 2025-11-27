@@ -22,7 +22,9 @@ struct Resume: Codable, Identifiable, Equatable {
     // New fields from HH resume details
     let professionalRoles: [HHProfessionalRole]?
     let specializations: [ResumeSpecialization]?
-    
+    // Progress field - contains mandatory unfilled fields
+    let progress: ResumeProgress?
+
     enum CodingKeys: String, CodingKey {
         case id, title, url, area, experience, education
         case updatedAt = "updated_at"
@@ -31,6 +33,7 @@ struct Resume: Codable, Identifiable, Equatable {
         case totalExperience = "total_experience"
         case professionalRoles = "professional_roles"
         case specializations = "specialization"
+        case progress = "_progress"
     }
     
     init(
@@ -45,7 +48,8 @@ struct Resume: Codable, Identifiable, Equatable {
         education: ResumeEducation?,
         totalExperience: ResumeTotalExperience?,
         professionalRoles: [HHProfessionalRole]?,
-        specializations: [ResumeSpecialization]?
+        specializations: [ResumeSpecialization]?,
+        progress: ResumeProgress? = nil
     ) {
         self.id = id
         self.title = title
@@ -59,6 +63,7 @@ struct Resume: Codable, Identifiable, Equatable {
         self.totalExperience = totalExperience
         self.professionalRoles = professionalRoles
         self.specializations = specializations
+        self.progress = progress
     }
     
     init(from decoder: Decoder) throws {
@@ -81,6 +86,7 @@ struct Resume: Codable, Identifiable, Equatable {
         self.totalExperience = try? container.decodeIfPresent(ResumeTotalExperience.self, forKey: .totalExperience)
         self.professionalRoles = try? container.decodeIfPresent([HHProfessionalRole].self, forKey: .professionalRoles)
         self.specializations = try? container.decodeIfPresent([ResumeSpecialization].self, forKey: .specializations)
+        self.progress = try? container.decodeIfPresent(ResumeProgress.self, forKey: .progress)
     }
     
     /// Formatted last update date for display
@@ -132,10 +138,26 @@ struct EducationLevel: Codable, Equatable {
 }
 
 struct ResumeEducationItem: Codable, Equatable {
+    // 🐞 Bug fix: Added ID fields to support referencing existing education
+    let id: String?  // ID of the education entry itself (if exists in profile)
     let name: String
+    let nameId: String?  // ID of the educational institution
     let organization: String?
+    let organizationId: String?  // ID of the faculty/organization
     let result: String?
+    let resultId: String?  // ID of the specialization
     let year: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case nameId = "name_id"
+        case organization
+        case organizationId = "organization_id"
+        case result
+        case resultId = "result_id"
+        case year
+    }
 }
 
 /// Resume total experience information
@@ -210,4 +232,21 @@ struct HHProfessionalRole: Codable, Equatable {
 struct ResumeSpecialization: Codable, Equatable {
     let id: String
     let name: String
-} 
+}
+
+/// Resume progress - tracks mandatory unfilled fields
+struct ResumeProgress: Codable, Equatable {
+    let mandatory: [String]?
+    let recommended: [String]?
+    let percentage: Int?
+
+    /// Check if resume is ready for publication (all mandatory fields filled)
+    var isReadyToPublish: Bool {
+        return mandatory?.isEmpty ?? true
+    }
+
+    /// Get list of mandatory fields that are not yet filled
+    var mandatoryFields: [String] {
+        return mandatory ?? []
+    }
+}
