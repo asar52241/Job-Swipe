@@ -220,8 +220,8 @@ struct ExpandedJobCardContainer: View {
                                 .fontWeight(.semibold)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 3)
-                                .background(Color.green.opacity(0.15))
-                                .foregroundColor(.green)
+                                .background(Color(red: 0xE8/255, green: 0xDF/255, blue: 0xFF/255))
+                                .foregroundColor(Color(red: 0x9A/255, green: 0x5B/255, blue: 0xFF/255))
                                 .cornerRadius(4)
                         }
 

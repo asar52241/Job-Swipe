@@ -10,25 +10,26 @@ import SwiftUI
 struct ResumeView: View {
     @StateObject private var resumeViewModel = ResumeViewModel()
     @EnvironmentObject private var oauthService: OAuthService
-    
+    @State private var showResumeWizard = false
+
     var body: some View {
         ZStack {
             // Background color
             Color(red: 246/255, green: 246/255, blue: 246/255)
                 .ignoresSafeArea()
-            
+
             VStack(spacing: 20) {
                 // Header
                 VStack(spacing: 12) {
                     Image(systemName: "doc.text.fill")
                         .font(.system(size: 50))
                         .foregroundColor(.blue)
-                    
+
                     Text("Резюме")
                         .font(.title2)
                         .fontWeight(.bold)
                         .foregroundColor(.primary)
-                    
+
                     if let selectedResume = resumeViewModel.selectedResume {
                         Text("Активное: \(selectedResume.title)")
                             .font(.caption)
@@ -41,7 +42,7 @@ struct ResumeView: View {
                     }
                 }
                 .padding(.top, 20)
-                
+
                 // Content
                 if resumeViewModel.isLoading {
                     loadingView
@@ -52,7 +53,7 @@ struct ResumeView: View {
                 } else {
                     emptyStateView
                 }
-                
+
                 Spacer()
             }
             .padding()
@@ -68,6 +69,13 @@ struct ResumeView: View {
             if let errorMessage = resumeViewModel.errorMessage {
                 Text(errorMessage)
             }
+        }
+        .fullScreenCover(isPresented: $showResumeWizard) {
+            ResumeWizardView()
+                .onDisappear {
+                    // Refresh resumes after wizard closes
+                    resumeViewModel.refreshResumes()
+                }
         }
     }
     
@@ -110,23 +118,20 @@ struct ResumeView: View {
             Image(systemName: "doc.badge.plus")
                 .font(.system(size: 60))
                 .foregroundColor(.gray)
-            
+
             Text("У вас пока нет резюме")
                 .font(.title2)
                 .fontWeight(.bold)
                 .foregroundColor(.primary)
-            
-            Text("Создайте резюме в HeadHunter, чтобы получать подходящие вакансии")
+
+            Text("Создайте резюме, чтобы получать подходящие вакансии")
                 .font(.body)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
-            
+
             Button {
-                // Open HH.ru resume creation in Safari
-                if let url = URL(string: "https://hh.ru/resume/new") {
-                    UIApplication.shared.open(url)
-                }
+                showResumeWizard = true
             } label: {
                 HStack {
                     Image(systemName: "plus.circle.fill")
@@ -139,7 +144,7 @@ struct ResumeView: View {
                 .cornerRadius(12)
             }
             .padding(.horizontal)
-            
+
             Button {
                 resumeViewModel.refreshResumes()
             } label: {
@@ -161,6 +166,27 @@ struct ResumeView: View {
     private var resumeListView: some View {
         ScrollView {
             LazyVStack(spacing: 16) {
+                // Create new resume button
+                Button {
+                    showResumeWizard = true
+                } label: {
+                    HStack {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.title3)
+                        Text("Создать новое резюме")
+                            .fontWeight(.medium)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                    .background(Color.blue.opacity(0.1))
+                    .foregroundColor(.blue)
+                    .cornerRadius(12)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(Color.blue.opacity(0.3), lineWidth: 1)
+                    )
+                }
+
                 ForEach(resumeViewModel.resumes) { resume in
                     ResumeCardView(
                         resume: resume,

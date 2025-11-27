@@ -510,8 +510,15 @@ class ResumeWizardViewModel: ObservableObject {
                 // 🐞 Bug fix: Add educations from profile, but prevent duplicates
                 let selectedProfileEducations = educationsFromProfile.filter { selectedEducationsFromProfile.contains($0.id) }
 
-                print("ℹ️ User selected \(selectedProfileEducations.count) education(s) from profile")
+                print("\n📚 === EDUCATION DEBUG ===")
+                print("ℹ️ User selected \(selectedProfileEducations.count) education(s) from profile:")
+                for edu in selectedProfileEducations {
+                    print("  - \(edu.name) (\(edu.year ?? 0)) | org: \(edu.organization ?? "nil") | result: \(edu.result ?? "nil")")
+                }
                 print("ℹ️ Already in wizardData: \(wizardData.educationItems.count) education(s)")
+                for (index, edu) in wizardData.educationItems.enumerated() {
+                    print("  [\(index)] \(edu.institutionName) (\(edu.graduationYear ?? 0)) | faculty: \(edu.faculty) | spec: \(edu.specialization)")
+                }
 
                 // Add selected profile educations to wizardData
                 // BUT: check for duplicates by name+year to avoid sending same education twice
@@ -536,8 +543,11 @@ class ResumeWizardViewModel: ObservableObject {
                     entry.graduationYear = profileEducation.year
 
                     wizardData.educationItems.append(entry)
-                    print("✅ Added from profile: \(entry.institutionName) (\(entry.graduationYear ?? 0))")
+                    print("✅ Added from profile: \(entry.institutionName) (\(entry.graduationYear ?? 0)) | faculty: \(entry.faculty) | spec: \(entry.specialization)")
                 }
+
+                print("📊 Total education items to send: \(wizardData.educationItems.count)")
+                print("======================\n")
 
                 print("📊 Total education items to send: \(wizardData.educationItems.count)")
 

@@ -176,24 +176,14 @@ class ResumeWizardData: ObservableObject {
                     "id": level.id,
                     "name": level.name
                 ],
-                "primary": educationItems.compactMap { item -> [String: Any]? in
-                    // 🐞 CRITICAL: Check if this is education from profile
-                    // If ALL educations are from profile, we might be creating duplicates
-                    if item.existingEducationId != nil {
-                        // This education already exists in user's HH.ru profile
-                        // Option 1: Don't send it at all (return nil)
-                        // Option 2: Send it anyway and HH.ru will deduplicate
-                        //
-                        // Testing: Let's try NOT sending education from profile
-                        print("⚠️ Skipping education from profile (already exists): \(item.institutionName)")
-                        return nil
-                    }
-
-                    // Only send NEW education that user manually entered
+                "primary": educationItems.map { item -> [String: Any] in
+                    // 🐞 Bug fix: Always send ALL education (both from profile and new)
+                    // Each resume needs its own education entries
                     var entry: [String: Any] = [
                         "name": item.institutionName
                     ]
 
+                    // Only add optional fields if they are not empty
                     if !item.faculty.isEmpty {
                         entry["organization"] = item.faculty
                     }
@@ -204,7 +194,8 @@ class ResumeWizardData: ObservableObject {
                         entry["year"] = year
                     }
 
-                    print("📚 Adding NEW education: \(item.institutionName) (\(item.graduationYear ?? 0))")
+                    let source = item.existingEducationId != nil ? "profile" : "new"
+                    print("📚 Adding education (\(source)): \(item.institutionName) (\(item.graduationYear ?? 0))")
                     return entry
                 }
             ]

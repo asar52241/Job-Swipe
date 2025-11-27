@@ -48,6 +48,38 @@ struct JobCardView: View {
     /// Card background - slightly warm white
     private let cardBackground = Color(UIColor.systemBackground)
 
+    // MARK: - Chip Color Palette
+
+    /// Chip color definitions (background + foreground)
+    private struct ChipColorPair {
+        let background: Color
+        let foreground: Color
+    }
+
+    /// Blue chip colors - for work format tags
+    private let chipBlue = ChipColorPair(
+        background: Color(red: 0xEB/255, green: 0xF1/255, blue: 0xFD/255), // #EBF1FD
+        foreground: Color(red: 0x3A/255, green: 0x74/255, blue: 0xE8/255)  // #3A74E8
+    )
+
+    /// Purple/Lavender chip colors - for requirement tags
+    private let chipPurple = ChipColorPair(
+        background: Color(red: 0xE8/255, green: 0xDF/255, blue: 0xFF/255), // #E8DFFF
+        foreground: Color(red: 0x9A/255, green: 0x5B/255, blue: 0xFF/255)  // #9A5BFF
+    )
+
+    /// Gray chip colors - for neutral status tags
+    private let chipGray = ChipColorPair(
+        background: Color(red: 0xE2/255, green: 0xE2/255, blue: 0xE2/255), // #E2E2E2
+        foreground: Color(red: 0x1A/255, green: 0x1A/255, blue: 0x1A/255)  // #1A1A1A
+    )
+
+    /// Green/Mint chip colors - reserved for future use
+    private let chipGreen = ChipColorPair(
+        background: Color(red: 0xD2/255, green: 0xF5/255, blue: 0xE3/255), // #D2F5E3
+        foreground: Color(red: 0x15/255, green: 0xB9/255, blue: 0x6E/255)  // #15B96E
+    )
+
     init(job: Job, onSwipe: ((SwipeAction) -> Void)? = nil, externalSwipeTrigger: SwipeAction? = nil, isInteractive: Bool = true, onTap: (() -> Void)? = nil) {
         self.job = job
         self.onSwipe = onSwipe
@@ -404,22 +436,22 @@ struct JobCardView: View {
                 FlowLayout(spacing: 6) {
                     // Employment type (Полная занятость)
                     if let employmentType = job.employmentType {
-                        tagView(text: employmentType, icon: "briefcase.fill", color: .blue)
+                        tagView(text: employmentType, icon: "briefcase.fill", colorPair: chipBlue)
                     }
 
                     // Work schedule by days (5/2, 2/2)
                     if let workSchedule = job.workScheduleByDays {
-                        tagView(text: workSchedule, icon: "calendar", color: .blue)
+                        tagView(text: workSchedule, icon: "calendar", colorPair: chipBlue)
                     }
 
                     // Day schedule (Полный день, Сменный график)
                     if let schedule = job.schedule {
-                        tagView(text: schedule, icon: "clock.fill", color: .blue)
+                        tagView(text: schedule, icon: "clock.fill", colorPair: chipBlue)
                     }
 
                     // Work format (На месте работодателя, Гибрид, Удалёнка)
                     if let workFormat = job.workFormat {
-                        tagView(text: workFormat, icon: workFormatIcon, color: .blue)
+                        tagView(text: workFormat, icon: workFormatIcon, colorPair: chipBlue)
                     }
                 }
             }
@@ -442,12 +474,12 @@ struct JobCardView: View {
                 FlowLayout(spacing: 6) {
                     // Experience requirement
                     if let experience = job.experience {
-                        tagView(text: experience, icon: "star.fill", color: .purple)
+                        tagView(text: experience, icon: "star.fill", colorPair: chipPurple)
                     }
 
                     // "New" badge for jobs posted within 48 hours
                     if isNewJob {
-                        tagView(text: "Новая", icon: "sparkles", color: .purple)
+                        tagView(text: "Новая", icon: "sparkles", colorPair: chipPurple)
                     }
                 }
             }
@@ -463,8 +495,8 @@ struct JobCardView: View {
         return DateUtility.isNewJob(postedDate)
     }
 
-    /// Creates a pill-style tag
-    private func tagView(text: String, icon: String, color: Color) -> some View {
+    /// Creates a pill-style tag with custom chip colors
+    private func tagView(text: String, icon: String, colorPair: ChipColorPair) -> some View {
         HStack(spacing: 5) {
             Image(systemName: icon)
                 .font(.system(size: 11))
@@ -473,8 +505,8 @@ struct JobCardView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(color.opacity(0.12))
-        .foregroundColor(color)
+        .background(colorPair.background)
+        .foregroundColor(colorPair.foreground)
         .cornerRadius(8)
     }
 
