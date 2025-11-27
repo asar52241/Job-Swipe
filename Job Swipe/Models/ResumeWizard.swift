@@ -176,28 +176,41 @@ class ResumeWizardData: ObservableObject {
                     "id": level.id,
                     "name": level.name
                 ],
-                "primary": educationItems.map { item -> [String: Any] in
-                    // 🐞 Bug fix: Always send ALL education (both from profile and new)
-                    // Each resume needs its own education entries
-                    var entry: [String: Any] = [
-                        "name": item.institutionName
-                    ]
+                "primary": educationItems
+                    // 🐞 SOLUTION: Send ONLY NEW educations (without existingEducationId)
+                    // Education from profile already exists on HH.ru
+                    // Sending it again will create DUPLICATES
+                    .filter { item in
+                        if item.existingEducationId != nil {
+                            print("⚠️ Skipping education from profile (prevents duplicate): \(item.institutionName) (\(item.graduationYear ?? 0))")
+                            return false
+                        }
+                        return true
+                    }
+                    .map { item -> [String: Any] in
+                        var entry: [String: Any] = [
+                            "name": item.institutionName
+                        ]
 
-                    // Only add optional fields if they are not empty
-                    if !item.faculty.isEmpty {
-                        entry["organization"] = item.faculty
-                    }
-                    if !item.specialization.isEmpty {
-                        entry["result"] = item.specialization
-                    }
-                    if let year = item.graduationYear {
-                        entry["year"] = year
-                    }
+                        // Only add optional fields if they are not empty
+                        if !item.faculty.isEmpty {
+                            entry["organization"] = item.faculty
+                        }
+                        if !item.specialization.isEmpty {
+                            entry["result"] = item.specialization
+                        }
+                        if let year = item.graduationYear {
+                            entry["year"] = year
+                        }
 
-                    let source = item.existingEducationId != nil ? "profile" : "new"
-                    print("📚 Adding education (\(source)): \(item.institutionName) (\(item.graduationYear ?? 0))")
-                    return entry
-                }
+                        print("📚 Sending NEW education:")
+                        print("   name: \(item.institutionName)")
+                        print("   organization: \(item.faculty)")
+                        print("   result: \(item.specialization)")
+                        print("   year: \(item.graduationYear ?? 0)")
+
+                        return entry
+                    }
             ]
 
             result["education"] = education

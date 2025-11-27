@@ -547,9 +547,19 @@ class ResumeWizardViewModel: ObservableObject {
                 }
 
                 print("📊 Total education items to send: \(wizardData.educationItems.count)")
+
+                // Count how many are from profile vs new
+                let fromProfile = wizardData.educationItems.filter { $0.existingEducationId != nil }.count
+                let newEducations = wizardData.educationItems.filter { $0.existingEducationId == nil }.count
+
+                print("   - From profile (will be SKIPPED): \(fromProfile)")
+                print("   - New educations (will be SENT): \(newEducations)")
                 print("======================\n")
 
-                print("📊 Total education items to send: \(wizardData.educationItems.count)")
+                if fromProfile > 0 {
+                    print("ℹ️ NOTE: Education from profile will NOT be sent to prevent duplicates on HH.ru")
+                    print("ℹ️ You can add it to this resume later via HH.ru website if needed")
+                }
 
                 let resumeData = wizardData.toAPIFormat()
 
