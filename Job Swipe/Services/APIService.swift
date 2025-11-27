@@ -516,24 +516,21 @@ class APIService {
 
             // 3. Transform ResumeEducationItem → EducationFromProfile
             for item in primaryItems {
-                // Create deduplication key from name + year
-                // Use ID if available, otherwise fallback to name+year
-                let deduplicationKey: String
-                if let educationId = item.id, !educationId.isEmpty {
-                    deduplicationKey = educationId
-                } else {
-                    // Fallback: deduplicate by name + year
-                    deduplicationKey = "\(item.name)_\(item.year ?? 0)"
-                }
+                // 🐞 CRITICAL FIX: Deduplicate ONLY by name + year
+                // Ignore ID, organization, result differences
+                // User should see unique educations as they appear on HH.ru profile
 
-                // Skip if already added (deduplication)
-                if educationDict[deduplicationKey] != nil {
-                    print("⚠️ Skipping duplicate education: \(item.name)")
+                let normalizedName = item.name.lowercased().trimmingCharacters(in: .whitespaces)
+                let deduplicationKey = "\(normalizedName)_\(item.year ?? 0)"
+
+                // Skip if already added (strict deduplication)
+                if let existing = educationDict[deduplicationKey] {
+                    print("⚠️ Skipping duplicate: \(item.name) (\(item.year ?? 0)) - already have '\(existing.name)'")
                     continue
                 }
 
                 // Use ID if available, otherwise use deduplication key
-                let finalId = item.id ?? deduplicationKey
+                let finalId = item.id ?? UUID().uuidString
 
                 // Transform to EducationFromProfile format
                 let educationEntry = EducationFromProfile(
@@ -549,6 +546,7 @@ class APIService {
                     form: nil // form not available in ResumeEducationItem
                 )
 
+                print("✅ Adding unique education: \(item.name) (\(item.year ?? 0))")
                 educationDict[deduplicationKey] = educationEntry
             }
         }
