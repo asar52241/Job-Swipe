@@ -268,8 +268,18 @@ class ResumeWizardViewModel: ObservableObject {
                    !wizardData.citizenships.isEmpty
 
         case .education:
-            // Education level is required
-            return wizardData.educationLevel != nil
+            // At least one valid education entry is required
+            // (from profile OR manually added with all required fields)
+
+            // Check if user has selected at least one education from profile
+            let hasSelectedFromProfile = !selectedEducationsFromProfile.isEmpty
+
+            // Check if user has manually added at least one valid education
+            let hasValidManualEducation = !wizardData.educationItems.isEmpty &&
+                                         wizardData.educationItems.allSatisfy { $0.isValid || $0.isExistingEducation }
+
+            // Valid if EITHER has profile selection OR has valid manual education
+            return hasSelectedFromProfile || hasValidManualEducation
 
         case .skills:
             // Skills are optional
@@ -538,12 +548,16 @@ class ResumeWizardViewModel: ObservableObject {
                     var entry = EducationEntry()
                     entry.existingEducationId = profileEducation.id  // Mark as from profile (for tracking)
                     entry.institutionName = profileEducation.name
+                    entry.institutionId = profileEducation.nameId
                     entry.faculty = profileEducation.organization ?? ""
+                    entry.facultyId = profileEducation.organizationId
                     entry.specialization = profileEducation.result ?? ""
+                    entry.specializationId = profileEducation.resultId
                     entry.graduationYear = profileEducation.year
+                    entry.educationLevel = profileEducation.educationLevel  // Copy education level from profile
 
                     wizardData.educationItems.append(entry)
-                    print("✅ Added from profile: \(entry.institutionName) (\(entry.graduationYear ?? 0)) | faculty: \(entry.faculty) | spec: \(entry.specialization)")
+                    print("✅ Added from profile: \(entry.institutionName) (\(entry.graduationYear ?? 0)) | level: \(entry.educationLevel?.name ?? "nil") | faculty: \(entry.faculty) | spec: \(entry.specialization)")
                 }
 
                 print("📊 Total education items to send: \(wizardData.educationItems.count)")
@@ -630,7 +644,11 @@ class ResumeWizardViewModel: ObservableObject {
         let hasArea = wizardData.selectedArea != nil
         let hasContact = !wizardData.phone.isEmpty || !wizardData.email.isEmpty
         let hasCitizenship = !wizardData.citizenships.isEmpty
-        let hasEducationLevel = wizardData.educationLevel != nil
+        // Check if has selected education from profile OR valid manual education
+        let hasSelectedFromProfile = !selectedEducationsFromProfile.isEmpty
+        let hasValidManualEducation = !wizardData.educationItems.isEmpty &&
+                                     wizardData.educationItems.allSatisfy { $0.isValid || $0.isExistingEducation }
+        let hasValidEducation = hasSelectedFromProfile || hasValidManualEducation
 
         print("📋 Validation check:")
         print("  - Position (title): \(hasPosition ? "✅" : "❌") [\(wizardData.position)]")
@@ -639,9 +657,9 @@ class ResumeWizardViewModel: ObservableObject {
         print("  - Area: \(hasArea ? "✅" : "❌")")
         print("  - Contact: \(hasContact ? "✅" : "❌")")
         print("  - Citizenship: \(hasCitizenship ? "✅" : "❌") [\(wizardData.citizenships.count) selected]")
-        print("  - Education Level: \(hasEducationLevel ? "✅" : "❌")")
+        print("  - Education: \(hasValidEducation ? "✅" : "❌") [\(wizardData.educationItems.count) items]")
 
-        return hasPosition && hasName && hasArea && hasContact && hasCitizenship && hasEducationLevel
+        return hasPosition && hasName && hasArea && hasContact && hasCitizenship && hasValidEducation
     }
 
     // MARK: - Reset
