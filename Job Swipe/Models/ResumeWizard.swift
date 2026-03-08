@@ -57,7 +57,7 @@ class ResumeWizardData: ObservableObject {
     @Published var workPermit: [WorkPermitItem] = []
 
     // Step 3: Education
-    @Published var educationLevel: EducationLevelItem?
+    // Note: education_level moved to each EducationEntry (per HH.ru spec)
     @Published var educationItems: [EducationEntry] = []
 
     // Step 4: Skills
@@ -169,51 +169,66 @@ class ResumeWizardData: ObservableObject {
         }
 
         // Education
-        if let level = educationLevel {
-            // 🐞 Bug fix: education.level must include both id and name
-            let education: [String: Any] = [
-                "level": [
-                    "id": level.id,
-                    "name": level.name
-                ],
-                "primary": educationItems
-                    // 🐞 SOLUTION: Send ONLY NEW educations (without existingEducationId)
-                    // Education from profile already exists on HH.ru
-                    // Sending it again will create DUPLICATES
-                    .filter { item in
-                        if item.existingEducationId != nil {
-                            print("⚠️ Skipping education from profile (prevents duplicate): \(item.institutionName) (\(item.graduationYear ?? 0))")
-                            return false
-                        }
-                        return true
-                    }
-                    .map { item -> [String: Any] in
-                        var entry: [String: Any] = [
-                            "name": item.institutionName
-                        ]
+        // 🔄 UPDATED: education_level is now per-record, not global
+        // Group education items by level (required by HH API structure)
+        if !educationItems.isEmpty {
+            // For each level, create an education block
+            // Note: If user has multiple levels, we need to send them correctly
+            // For now, take the first level found as the primary level
+            if let firstLevel = educationItems.first?.educationLevel {
+                let education: [String: Any] = [
+                    "level": [
+                        "id": firstLevel.id,
+                        "name": firstLevel.name
+                    ],
+                    "primary": educationItems
+                        // 🐞 FIX: Send ALL education items (both from profile and manually added)
+                        // HH.ru API uses ID-based linking (name_id, organization_id, result_id)
+                        // When IDs are provided, HH.ru links to existing records instead of creating duplicates
+                        // Items are already deduplicated by name+year in ResumeWizardViewModel
+                        .map { item -> [String: Any] in
+                            var entry: [String: Any] = [:]
 
-                        // Only add optional fields if they are not empty
-                        if !item.faculty.isEmpty {
-                            entry["organization"] = item.faculty
-                        }
-                        if !item.specialization.isEmpty {
-                            entry["result"] = item.specialization
-                        }
-                        if let year = item.graduationYear {
-                            entry["year"] = year
-                        }
+                            // Add institution name (or ID if from autocomplete)
+                            if let institutionId = item.institutionId {
+                                entry["name_id"] = institutionId
+                            }
+                            entry["name"] = item.institutionName
 
-                        print("📚 Sending NEW education:")
-                        print("   name: \(item.institutionName)")
-                        print("   organization: \(item.faculty)")
-                        print("   result: \(item.specialization)")
-                        print("   year: \(item.graduationYear ?? 0)")
+                            // Add faculty/organization (or ID if from autocomplete)
+                            if let facultyId = item.facultyId {
+                                entry["organization_id"] = facultyId
+                            }
+                            if !item.faculty.isEmpty {
+                                entry["organization"] = item.faculty
+                            }
 
-                        return entry
-                    }
-            ]
+                            // Add specialization/result (or ID if from autocomplete)
+                            if let specializationId = item.specializationId {
+                                entry["result_id"] = specializationId
+                            }
+                            if !item.specialization.isEmpty {
+                                entry["result"] = item.specialization
+                            }
 
-            result["education"] = education
+                            // Add graduation year
+                            if let year = item.graduationYear {
+                                entry["year"] = year
+                            }
+
+                            let source = item.existingEducationId != nil ? "from profile" : "new"
+                            print("📚 Sending education (\(source)):")
+                            print("   name: \(item.institutionName) (ID: \(item.institutionId ?? "nil"))")
+                            print("   organization: \(item.faculty) (ID: \(item.facultyId ?? "nil"))")
+                            print("   result: \(item.specialization) (ID: \(item.specializationId ?? "nil"))")
+                            print("   year: \(item.graduationYear ?? 0)")
+
+                            return entry
+                        }
+                ]
+
+                result["education"] = education
+            }
         }
 
         // Language - MANDATORY field for HH.ru
@@ -238,9 +253,23 @@ class ResumeWizardData: ObservableObject {
         // result["business_trip_readiness"] = ["id": businessTripReadiness]
         // result["travel_time"] = ["id": travelTime]
 
-        // Skills
+        // Skills - HH.ru API Limitation
+        // ❌ skill_set field does NOT support proficiency levels during resume creation
+        // ✅ Only accepts array of strings (skill names)
+        // 📝 Note: skills_with_levels in API responses is READ-ONLY data
+        //    Levels can only be set via HH.ru web interface or separate API endpoint
         if !skills.isEmpty {
             result["skill_set"] = skills.map { $0.name }
+
+            // Debug logging to show intended levels (for future reference)
+            print("📝 Sending skills to HH.ru API:")
+            print("   Format: Array of strings (names only)")
+            print("   ⚠️  Proficiency levels will default to 'Средний' on HH.ru")
+            print("   Levels:")
+            for skill in skills {
+                print("      - \(skill.name) → user selected: \(skill.level.displayName)")
+            }
+            print("   💡 Users must set levels manually on hh.ru after resume creation")
         }
 
         // Experience
@@ -394,18 +423,39 @@ struct EducationEntry: Identifiable, Equatable {
     let id: UUID = UUID()
 
     // 🐞 Bug fix: Support both existing education (from profile with HH ID) and new education
-    var existingEducationId: String?  // If set, this is education from HH profile - use ID only
+    var existingEducationId: String?  // Tracks if education came from profile (for UI/analytics, still sent to API with IDs)
 
-    // Full fields for new education (only used if existingEducationId is nil)
+    // Education level (REQUIRED per HH.ru API - moved from step level to per-record level)
+    var educationLevel: EducationLevelItem?
+
+    // Full fields for education (both new and from profile)
+    // University/Institution
     var institutionName: String = ""
+    var institutionId: String?  // ID from autocomplete (name_id in API)
+
+    // Faculty/Organization
     var faculty: String = ""
+    var facultyId: String?  // ID from autocomplete (organization_id in API)
+
+    // Specialization/Result
     var specialization: String = ""
+    var specializationId: String?  // ID from autocomplete (result_id in API)
+
     var graduationYear: Int?
-    var city: String = ""
+
+    // Note: City removed - it's part of institutionName from autocomplete
 
     /// Check if this is an existing education from HH profile
     var isExistingEducation: Bool {
         existingEducationId != nil
+    }
+
+    /// Check if required fields are filled for this education entry
+    var isValid: Bool {
+        guard educationLevel != nil else { return false }
+        guard !institutionName.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        guard graduationYear != nil else { return false }
+        return true
     }
 }
 
@@ -432,6 +482,20 @@ enum SkillLevel: String, CaseIterable, Identifiable {
         case .basic: return "Базовый"
         case .intermediate: return "Средний"
         case .advanced: return "Продвинутый"
+        }
+    }
+
+    /// API value for HH.ru skill_set transmission
+    /// Uses level.internal_id from HH.ru API
+    var apiValue: String {
+        // Based on actual HH.ru API data:
+        // id: 8, internal_id: "base", rank: 1, name: "Базовый"
+        // id: 9, internal_id: "middle", rank: 2, name: "Средний"
+        // id: 10, internal_id: "advanced", rank: 3, name: "Продвинутый"
+        switch self {
+        case .basic: return "base"          // id: 8, rank: 1
+        case .intermediate: return "middle" // id: 9, rank: 2
+        case .advanced: return "advanced"   // id: 10, rank: 3
         }
     }
 }
@@ -514,6 +578,52 @@ struct GenderItem: Codable {
 /// Response for skill suggestions
 struct SkillSuggestionsResponse: Codable {
     let items: [SkillSuggestion]
+}
+
+/// Educational institution suggestion (university/college)
+struct EducationalInstitutionSuggestion: Codable, Identifiable, Equatable {
+    let id: String
+    let text: String  // Full name with city, e.g. "НИУ ВШЭ, Москва"
+    let acronym: String?  // Short name, e.g. "ВШЭ"
+
+    enum CodingKeys: String, CodingKey {
+        case id, text, acronym
+    }
+}
+
+/// Faculty/organization suggestion (tied to a specific university)
+struct FacultySuggestion: Codable, Identifiable, Equatable {
+    let id: String
+    let text: String  // Faculty name
+
+    enum CodingKeys: String, CodingKey {
+        case id, text
+    }
+}
+
+/// Field of study/specialization suggestion
+struct SpecializationSuggestion: Codable, Identifiable, Equatable {
+    let id: String
+    let text: String  // Specialization name
+
+    enum CodingKeys: String, CodingKey {
+        case id, text
+    }
+}
+
+/// Response for educational institution suggestions
+struct EducationalInstitutionSuggestionsResponse: Codable {
+    let items: [EducationalInstitutionSuggestion]
+}
+
+/// Response for faculty suggestions
+struct FacultySuggestionsResponse: Codable {
+    let items: [FacultySuggestion]
+}
+
+/// Response for specialization suggestions
+struct SpecializationSuggestionsResponse: Codable {
+    let items: [SpecializationSuggestion]
 }
 
 /// Response for resume creation

@@ -167,10 +167,14 @@ class ResumeViewModel: ObservableObject {
         selectedResumeId = resume.id
         saveSelectedResume()
         // Persist title for default query
-        UserDefaults.standard.set(resume.title, forKey: selectedResumeTitleKey)
+        if let title = resume.title {
+            UserDefaults.standard.set(title, forKey: selectedResumeTitleKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: selectedResumeTitleKey)
+        }
         // Notify listeners that selected resume changed
         NotificationCenter.default.post(name: ResumeViewModel.selectedResumeChangedNotification, object: resume.id)
-        print("✅ Selected resume: \(resume.title)")
+        print("✅ Selected resume: \(resume.title ?? "Без названия")")
     }
     
     /// Clears any error messages

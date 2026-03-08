@@ -546,7 +546,7 @@ class ResumeWizardViewModel: ObservableObject {
 
                     // Add to wizardData with full data (not just ID)
                     var entry = EducationEntry()
-                    entry.existingEducationId = profileEducation.id  // Mark as from profile (for tracking)
+                    entry.existingEducationId = profileEducation.id  // Track source (still sent to API with IDs for linking)
                     entry.institutionName = profileEducation.name
                     entry.institutionId = profileEducation.nameId
                     entry.faculty = profileEducation.organization ?? ""
@@ -566,13 +566,13 @@ class ResumeWizardViewModel: ObservableObject {
                 let fromProfile = wizardData.educationItems.filter { $0.existingEducationId != nil }.count
                 let newEducations = wizardData.educationItems.filter { $0.existingEducationId == nil }.count
 
-                print("   - From profile (will be SKIPPED): \(fromProfile)")
+                print("   - From profile (will be SENT with IDs for linking): \(fromProfile)")
                 print("   - New educations (will be SENT): \(newEducations)")
                 print("======================\n")
 
                 if fromProfile > 0 {
-                    print("ℹ️ NOTE: Education from profile will NOT be sent to prevent duplicates on HH.ru")
-                    print("ℹ️ You can add it to this resume later via HH.ru website if needed")
+                    print("ℹ️ NOTE: Education from profile will be sent WITH original HH.ru IDs")
+                    print("ℹ️ HH.ru will use these IDs to link to existing records (no duplicates)")
                 }
 
                 let resumeData = wizardData.toAPIFormat()
@@ -585,6 +585,10 @@ class ResumeWizardViewModel: ObservableObject {
 
                 let response = try await apiService.createResume(data: resumeData)
                 print("✅ Resume created successfully with ID: \(response.id)")
+
+                // ℹ️ Skill levels feature disabled
+                // Skills are sent as simple strings without level information
+                // Users can set levels manually on hh.ru after resume creation
 
                 // ✅ Use /resumes/{id}/conditions endpoint to check if ready to publish
                 // This endpoint is specifically designed for publish validation

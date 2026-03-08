@@ -10,7 +10,7 @@ import Foundation
 /// Resume model for HH.ru API responses
 struct Resume: Codable, Identifiable, Equatable {
     let id: String
-    let title: String
+    let title: String?
     let updatedAt: String
     let url: String?
     let isPublished: Bool?
@@ -24,6 +24,8 @@ struct Resume: Codable, Identifiable, Equatable {
     let specializations: [ResumeSpecialization]?
     // Progress field - contains mandatory unfilled fields
     let progress: ResumeProgress?
+    // 🔍 Debug: Skill set for reverse-engineering HH.ru API format
+    let skillSet: SkillSet?
 
     enum CodingKeys: String, CodingKey {
         case id, title, url, area, experience, education
@@ -34,11 +36,12 @@ struct Resume: Codable, Identifiable, Equatable {
         case professionalRoles = "professional_roles"
         case specializations = "specialization"
         case progress = "_progress"
+        case skillSet = "skill_set"
     }
     
     init(
         id: String,
-        title: String,
+        title: String?,
         updatedAt: String,
         url: String?,
         isPublished: Bool?,
@@ -49,7 +52,8 @@ struct Resume: Codable, Identifiable, Equatable {
         totalExperience: ResumeTotalExperience?,
         professionalRoles: [HHProfessionalRole]?,
         specializations: [ResumeSpecialization]?,
-        progress: ResumeProgress? = nil
+        progress: ResumeProgress? = nil,
+        skillSet: SkillSet? = nil
     ) {
         self.id = id
         self.title = title
@@ -64,12 +68,13 @@ struct Resume: Codable, Identifiable, Equatable {
         self.professionalRoles = professionalRoles
         self.specializations = specializations
         self.progress = progress
+        self.skillSet = skillSet
     }
     
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decode(String.self, forKey: .id)
-        self.title = try container.decode(String.self, forKey: .title)
+        self.title = try? container.decodeIfPresent(String.self, forKey: .title)
         self.updatedAt = (try? container.decode(String.self, forKey: .updatedAt)) ?? ""
         self.url = try? container.decodeIfPresent(String.self, forKey: .url)
         self.isPublished = try? container.decodeIfPresent(Bool.self, forKey: .isPublished)
@@ -87,6 +92,8 @@ struct Resume: Codable, Identifiable, Equatable {
         self.professionalRoles = try? container.decodeIfPresent([HHProfessionalRole].self, forKey: .professionalRoles)
         self.specializations = try? container.decodeIfPresent([ResumeSpecialization].self, forKey: .specializations)
         self.progress = try? container.decodeIfPresent(ResumeProgress.self, forKey: .progress)
+        // 🔍 Debug: Decode skill_set to understand HH.ru API format
+        self.skillSet = try? container.decodeIfPresent(SkillSet.self, forKey: .skillSet)
     }
     
     /// Formatted last update date for display
@@ -248,5 +255,46 @@ struct ResumeProgress: Codable, Equatable {
     /// Get list of mandatory fields that are not yet filled
     var mandatoryFields: [String] {
         return mandatory ?? []
+    }
+}
+
+// MARK: - 🔍 Debug: Skill Set Structures for API Format Discovery
+
+/// Individual skill with optional proficiency level
+struct SkillWithLevel: Codable, Equatable {
+    let name: String
+    let level: String?
+}
+
+/// Flexible enum to handle different possible skill_set formats from HH.ru API
+enum SkillSet: Codable, Equatable {
+    case stringArray([String])
+    case objectArray([SkillWithLevel])
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+
+        // Try decoding as array of objects with levels (most likely format)
+        if let objectArray = try? container.decode([SkillWithLevel].self) {
+            print("🔍 SKILL_SET FORMAT DISCOVERED: Array of objects with levels")
+            for skill in objectArray.prefix(3) {
+                print("   - \(skill.name): \(skill.level ?? "no level")")
+            }
+            self = .objectArray(objectArray)
+            return
+        }
+
+        // Fallback to string array (current simple format)
+        if let stringArray = try? container.decode([String].self) {
+            print("🔍 SKILL_SET FORMAT DISCOVERED: Array of strings (no levels)")
+            print("🔍 Sample: \(stringArray.prefix(3))")
+            self = .stringArray(stringArray)
+            return
+        }
+
+        throw DecodingError.dataCorruptedError(
+            in: container,
+            debugDescription: "skill_set is neither string array nor object array"
+        )
     }
 }

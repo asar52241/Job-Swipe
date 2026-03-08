@@ -31,7 +31,7 @@ struct ResumeView: View {
                         .foregroundColor(.primary)
 
                     if let selectedResume = resumeViewModel.selectedResume {
-                        Text("Активное: \(selectedResume.title)")
+                        Text("Активное: \(selectedResume.title ?? "Без названия")")
                             .font(.caption)
                             .foregroundColor(.green)
                             .fontWeight(.medium)
@@ -214,7 +214,7 @@ struct ResumeCardView: View {
             // Header with title and status
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(resume.title)
+                    Text(resume.title ?? "Без названия")
                         .font(.headline)
                         .fontWeight(.semibold)
                         .foregroundColor(.primary)

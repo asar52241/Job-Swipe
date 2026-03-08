@@ -171,22 +171,6 @@ struct SkillsStepView: View {
             Spacer()
 
             Button {
-                showSkillLevelPicker = skill
-            } label: {
-                HStack(spacing: 4) {
-                    Text(skill.level.displayName)
-                        .font(.caption)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(levelColor(skill.level).opacity(0.2))
-                .foregroundColor(levelColor(skill.level))
-                .cornerRadius(12)
-            }
-
-            Button {
                 viewModel.removeSkill(skill)
             } label: {
                 Image(systemName: "xmark.circle.fill")

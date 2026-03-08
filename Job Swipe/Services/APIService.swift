@@ -123,7 +123,12 @@ class APIService {
         }
 
         let resumeItem = [URLQueryItem(name: "resume", value: resumeId)]
-        let textItem = resume.title.isEmpty ? [] : [URLQueryItem(name: "text", value: resume.title)]
+        let textItem: [URLQueryItem] = {
+            if let title = resume.title, !title.isEmpty {
+                return [URLQueryItem(name: "text", value: title)]
+            }
+            return []
+        }()
 
         // Construct fallback tiers (from strict → relaxed)
         let tiers: [[URLQueryItem]] = [
@@ -277,11 +282,18 @@ class APIService {
     func getResumeDetails(id: String) async throws -> Resume {
         let endpoint = "/resumes/\(id)"
 
-        return try await performAuthenticatedRequest(
+        print("🔍 === SKILL LEVEL RESEARCH ===")
+        print("🔍 Fetching resume details for ID: \(id)")
+        print("🔍 Looking for skill_set structure in response...")
+
+        let resume = try await performAuthenticatedRequest(
             endpoint: endpoint,
             queryItems: [],
             responseType: Resume.self
         )
+
+        print("🔍 === END RESEARCH ===")
+        return resume
     }
 
     // MARK: - Dictionaries & Suggestions
@@ -381,6 +393,62 @@ class APIService {
         return response.items
     }
 
+    /// Fetches educational institution (university/college) suggestions based on text input
+    func getEducationalInstitutionSuggestions(text: String) async throws -> [EducationalInstitutionSuggestion] {
+        let endpoint = "/suggests/educational_institutions"
+
+        let queryItems = [
+            URLQueryItem(name: "text", value: text)
+        ]
+
+        let response: EducationalInstitutionSuggestionsResponse = try await performUnauthenticatedRequest(
+            endpoint: endpoint,
+            queryItems: queryItems,
+            responseType: EducationalInstitutionSuggestionsResponse.self
+        )
+
+        return response.items
+    }
+
+    /// Fetches faculty/organization suggestions
+    func getFacultySuggestions(text: String) async throws -> [FacultySuggestion] {
+        let endpoint = "/suggests/faculties"
+
+        let queryItems = [
+            URLQueryItem(name: "text", value: text)
+        ]
+
+        let response: FacultySuggestionsResponse = try await performUnauthenticatedRequest(
+            endpoint: endpoint,
+            queryItems: queryItems,
+            responseType: FacultySuggestionsResponse.self
+        )
+
+        return response.items
+    }
+
+    /// Fetches field of study/specialization suggestions
+    func getFieldOfStudySuggestions(text: String, institutionId: String? = nil) async throws -> [SpecializationSuggestion] {
+        let endpoint = "/suggests/fields_of_study"
+
+        var queryItems = [
+            URLQueryItem(name: "text", value: text)
+        ]
+
+        // Optionally filter by institution
+        if let institutionId = institutionId {
+            queryItems.append(URLQueryItem(name: "educational_institution", value: institutionId))
+        }
+
+        let response: SpecializationSuggestionsResponse = try await performUnauthenticatedRequest(
+            endpoint: endpoint,
+            queryItems: queryItems,
+            responseType: SpecializationSuggestionsResponse.self
+        )
+
+        return response.items
+    }
+
     /// Fetches user profile information
     func getUserProfile() async throws -> UserProfile {
         let endpoint = "/me"
@@ -403,6 +471,70 @@ class APIService {
             body: data,
             responseType: CreateResumeResponse.self
         )
+    }
+
+    /// Updates an existing resume on HH.ru
+    /// - Parameters:
+    ///   - resumeId: ID of the resume to update
+    ///   - data: Resume data to update
+    func updateResume(resumeId: String, data: [String: Any]) async throws {
+        let endpoint = "/resumes/\(resumeId)"
+
+        // Build URL
+        guard let url = URL(string: baseURL + endpoint) else {
+            throw APIError.invalidURL
+        }
+
+        // Get valid access token
+        let accessToken: String
+        do {
+            accessToken = try await oauthService.ensureValidToken()
+        } catch {
+            throw APIError.authenticationRequired
+        }
+
+        // Serialize JSON body
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: data) else {
+            throw APIError.invalidResponse
+        }
+
+        // Create request
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("JobSwipe/1.0", forHTTPHeaderField: "User-Agent")
+        request.httpBody = jsonData
+
+        print("➡️ REQUEST: PUT \(url.absoluteString)")
+
+        // Perform request
+        let (data, response) = try await URLSession.shared.data(for: request)
+
+        // Handle response
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+
+        print("⬅️ RESPONSE: \(httpResponse.statusCode)")
+
+        if httpResponse.statusCode == 204 || httpResponse.statusCode == 200 {
+            print("✅ Resume updated successfully")
+        } else {
+            // Log error response body for debugging
+            if let errorBody = String(data: data, encoding: .utf8) {
+                print("❌ ERROR RESPONSE BODY:")
+                if let jsonData = try? JSONSerialization.jsonObject(with: data),
+                   let prettyPrinted = try? JSONSerialization.data(withJSONObject: jsonData, options: .prettyPrinted),
+                   let prettyString = String(data: prettyPrinted, encoding: .utf8) {
+                    print(prettyString)
+                } else {
+                    print(errorBody)
+                }
+            }
+            throw APIError.httpError(httpResponse.statusCode)
+        }
     }
 
     /// Publishes a resume (makes it visible to employers)
@@ -514,6 +646,11 @@ class APIService {
                 continue
             }
 
+            // Extract education level from resume and convert to EducationLevelItem
+            let educationLevel = education.level.map { level in
+                EducationLevelItem(id: level.id, name: level.name)
+            }
+
             // 3. Transform ResumeEducationItem → EducationFromProfile
             for item in primaryItems {
                 // 🐞 CRITICAL FIX: Deduplicate ONLY by name + year
@@ -543,7 +680,8 @@ class APIService {
                     resultId: item.resultId,
                     year: item.year,
                     faculty: item.organization, // organization maps to faculty
-                    form: nil // form not available in ResumeEducationItem
+                    form: nil, // form not available in ResumeEducationItem
+                    educationLevel: educationLevel
                 )
 
                 print("✅ Adding unique education: \(item.name) (\(item.year ?? 0))")
@@ -1214,9 +1352,10 @@ struct EducationFromProfile: Codable, Identifiable, Equatable {
     let year: Int?
     let faculty: String?
     let form: String?
+    let educationLevel: EducationLevelItem?  // Education level from resume
 
     // Explicit initializer for manual creation
-    init(id: String, name: String, nameId: String? = nil, organization: String? = nil, organizationId: String? = nil, result: String? = nil, resultId: String? = nil, year: Int? = nil, faculty: String? = nil, form: String? = nil) {
+    init(id: String, name: String, nameId: String? = nil, organization: String? = nil, organizationId: String? = nil, result: String? = nil, resultId: String? = nil, year: Int? = nil, faculty: String? = nil, form: String? = nil, educationLevel: EducationLevelItem? = nil) {
         self.id = id
         self.name = name
         self.nameId = nameId
@@ -1227,6 +1366,7 @@ struct EducationFromProfile: Codable, Identifiable, Equatable {
         self.year = year
         self.faculty = faculty
         self.form = form
+        self.educationLevel = educationLevel
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1235,6 +1375,7 @@ struct EducationFromProfile: Codable, Identifiable, Equatable {
         case nameId = "name_id"
         case organization
         case organizationId = "organization_id"
+        case educationLevel = "education_level"
         case result
         case resultId = "result_id"
         case year
