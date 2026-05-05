@@ -80,19 +80,19 @@ class JobViewModel: ObservableObject {
         hasAttemptedInitialLoad = true // 🐞 Mark that we've attempted loading
         
         guard isAuthenticated else {
-            errorMessage = "Для просмотра вакансий необходимо войти в аккаунт HeadHunter"
+            errorMessage = "Для просмотра вакансий необходимо войти в аккаунт SuperJob"
             return
         }
         
         loadJobsFromAPI(page: 0, isLoadMore: false)
     }
     
-    /// Loads jobs from HH.ru API
+    /// Loads jobs from SuperJob API
     func loadJobs() {
         hasAttemptedInitialLoad = true // 🐞 Mark that we've attempted loading
         
         guard isAuthenticated else {
-            errorMessage = "Для просмотра вакансий необходимо войти в аккаунт HeadHunter"
+            errorMessage = "Для просмотра вакансий необходимо войти в аккаунт SuperJob"
             return
         }
         
@@ -113,7 +113,7 @@ class JobViewModel: ObservableObject {
         jobs.removeAll()
         
         guard isAuthenticated else {
-            errorMessage = "Для поиска вакансий необходимо войти в аккаунт HeadHunter"
+            errorMessage = "Для поиска вакансий необходимо войти в аккаунт SuperJob"
             return
         }
         
@@ -233,7 +233,7 @@ class JobViewModel: ObservableObject {
                         self.currentPage = page
                         self.hasMoreJobs = response.page < response.pages - 1
                         self.isLoading = false
-                        print("✅ Loaded \(convertedJobs.count) jobs from HH.ru API (page \(page))")
+                        print("✅ Loaded \(convertedJobs.count) jobs from SuperJob API (page \(page))")
                     }
                 }
                 
@@ -265,6 +265,5 @@ class JobViewModel: ObservableObject {
             }
         }
     }
-    
 
-} 
+}

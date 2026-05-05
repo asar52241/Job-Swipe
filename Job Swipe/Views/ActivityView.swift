@@ -280,7 +280,7 @@ class ActivityViewModel: ObservableObject {
         
         do {
             let response = try await apiService.loadApplications(page: currentPage, perPage: pageSize)
-            self.applications = convertHHApplicationsToApplications(response.items)
+            self.applications = convertSuperJobApplicationsToApplications(response.items)
             self.canLoadMore = currentPage < (response.pages - 1)
         } catch {
             self.error = error
@@ -298,7 +298,7 @@ class ActivityViewModel: ObservableObject {
         
         do {
             let response = try await apiService.loadApplications(page: currentPage, perPage: pageSize)
-            let newApplications = convertHHApplicationsToApplications(response.items)
+            let newApplications = convertSuperJobApplicationsToApplications(response.items)
             self.applications.append(contentsOf: newApplications)
             self.canLoadMore = currentPage < (response.pages - 1)
         } catch {
@@ -310,52 +310,36 @@ class ActivityViewModel: ObservableObject {
         isLoading = false
     }
     
-    // Convert HH API response to our Application model
-    private func convertHHApplicationsToApplications(_ hhApplications: [HHApplication]) -> [Application] {
-        let dateFormatter = ISO8601DateFormatter()
-        
-        return hhApplications.compactMap { hhApp in
-            guard let date = dateFormatter.date(from: hhApp.createdAt) else {
-                return nil
-            }
-            
-            let status = ApplicationStatus(rawValue: hhApp.state.id) ?? .sent
-            let salary = formatSalary(hhApp.vacancy.salary)
-            
+    private func convertSuperJobApplicationsToApplications(_ applications: [SuperJobApplication]) -> [Application] {
+        applications.map { item in
+            let vacancy = item.vacancy
+            let vacancyId = item.vacancyId.map(String.init) ?? vacancy?.id ?? item.id
+            let appliedAt = item.dateSent.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date()
+            let hasResponse = item.hasUpdates || item.statusIndicatesResponse
+
             return Application(
-                id: hhApp.id,
-                jobTitle: hhApp.vacancy.name,
-                company: hhApp.vacancy.employer.name,
-                appliedAt: date,
-                status: status,
-                jobId: hhApp.vacancy.id,
-                url: hhApp.vacancy.url,
-                companyLogoUrl: hhApp.vacancy.employer.logoUrls?.small,
-                salary: salary,
-                location: hhApp.vacancy.area?.name,
-                hasResponse: hhApp.hasUpdates
+                id: item.id,
+                jobTitle: item.positionName ?? vacancy?.profession ?? "Вакансия",
+                company: item.firmName ?? vacancy?.firmName ?? "Компания не указана",
+                appliedAt: appliedAt,
+                status: ApplicationStatus.fromSuperJob(status: item.status, statusText: item.statusText, hasResponse: hasResponse),
+                jobId: vacancyId,
+                url: vacancy?.link,
+                companyLogoUrl: vacancy?.clientLogo,
+                salary: vacancy.flatMap { formatSalary($0) },
+                location: vacancy?.town?.title,
+                hasResponse: hasResponse
             )
         }
     }
-    
-    private func formatSalary(_ salary: HHSalary?) -> String? {
-        guard let salary = salary else { return nil }
-        
-        let currencySymbol = salary.currency == "RUR" ? "₽" : salary.currency
-        
-        if let from = salary.from, let to = salary.to {
-            return "\(from) - \(to) \(currencySymbol)"
-        } else if let from = salary.from {
-            return "от \(from) \(currencySymbol)"
-        } else if let to = salary.to {
-            return "до \(to) \(currencySymbol)"
-        }
-        
-        return nil
+
+    private func formatSalary(_ vacancy: SuperJobVacancy) -> String? {
+        let job = JobDataAdapter.shared.convertSuperJobVacancy(vacancy)
+        return job.salary == "Зарплата не указана" ? nil : job.salary
     }
 }
 
 #Preview {
     ActivityView()
         .environmentObject(OAuthService.shared)
-} 
+}

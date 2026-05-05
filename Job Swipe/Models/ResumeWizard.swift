@@ -57,7 +57,7 @@ class ResumeWizardData: ObservableObject {
     @Published var workPermit: [WorkPermitItem] = []
 
     // Step 3: Education
-    // Note: education_level moved to each EducationEntry (per HH.ru spec)
+    // Note: education_level moved to each EducationEntry in the legacy wizard payload.
     @Published var educationItems: [EducationEntry] = []
 
     // Step 4: Skills
@@ -68,7 +68,7 @@ class ResumeWizardData: ObservableObject {
     @Published var experienceItems: [ExperienceEntry] = []
 
     // Additional required fields for publishing (with defaults)
-    // These are typically required by HH.ru but not collected in wizard for now
+    // These are typically required by resume APIs but not collected in wizard for now
     // Note: These might be arrays or single objects depending on API requirements
     @Published var employmentTypes: [String] = ["full"] // full, part, project, volunteer, probation
     @Published var scheduleTypes: [String] = ["fullDay"] // fullDay, shift, flexible, remote, flyInFlyOut
@@ -76,7 +76,7 @@ class ResumeWizardData: ObservableObject {
     @Published var businessTripReadiness: String = "ready" // never, sometimes, ready
     @Published var travelTime: String = "any" // any, less_than_hour, from_hour_to_one_and_half, from_one_and_half_to_two
 
-    /// Converts wizard data to HH.ru API resume format
+    /// Converts wizard data to the legacy resume API format.
     func toAPIFormat() -> [String: Any] {
         var result: [String: Any] = [:]
 
@@ -89,7 +89,7 @@ class ResumeWizardData: ObservableObject {
         }
 
         // Professional roles - OPTIONAL
-        // ⚠️ IMPORTANT: HH.ru deprecated "specialization" field
+        // IMPORTANT: the legacy API deprecated the "specialization" field.
         // Now use "professional_roles" for both roles AND specializations
         // Can send multiple roles/specializations as array
 
@@ -135,7 +135,7 @@ class ResumeWizardData: ObservableObject {
         }
 
         // Contacts
-        // 🐞 Bug fix: HH.ru API requires at least one contact to be marked as "preferred"
+            // Bug fix: the legacy API requires at least one contact to be marked as "preferred"
         // 🐞 Bug fix: Phone must be split into country/city/number, NOT "formatted"
         var contacts: [[String: Any]] = []
         if !phone.isEmpty {
@@ -183,8 +183,8 @@ class ResumeWizardData: ObservableObject {
                     ],
                     "primary": educationItems
                         // 🐞 FIX: Send ALL education items (both from profile and manually added)
-                        // HH.ru API uses ID-based linking (name_id, organization_id, result_id)
-                        // When IDs are provided, HH.ru links to existing records instead of creating duplicates
+                        // Legacy resume API uses ID-based linking (name_id, organization_id, result_id)
+                        // When IDs are provided, the API links to existing records instead of creating duplicates
                         // Items are already deduplicated by name+year in ResumeWizardViewModel
                         .map { item -> [String: Any] in
                             var entry: [String: Any] = [:]
@@ -231,7 +231,7 @@ class ResumeWizardData: ObservableObject {
             }
         }
 
-        // Language - MANDATORY field for HH.ru
+        // Language - mandatory field for the legacy resume payload
         // Default to Russian (native level) if not specified
         result["language"] = [
             [
@@ -253,23 +253,23 @@ class ResumeWizardData: ObservableObject {
         // result["business_trip_readiness"] = ["id": businessTripReadiness]
         // result["travel_time"] = ["id": travelTime]
 
-        // Skills - HH.ru API Limitation
+        // Skills - legacy API limitation
         // ❌ skill_set field does NOT support proficiency levels during resume creation
         // ✅ Only accepts array of strings (skill names)
         // 📝 Note: skills_with_levels in API responses is READ-ONLY data
-        //    Levels can only be set via HH.ru web interface or separate API endpoint
+        //    Levels can only be set via the web interface or a separate API endpoint
         if !skills.isEmpty {
             result["skill_set"] = skills.map { $0.name }
 
             // Debug logging to show intended levels (for future reference)
-            print("📝 Sending skills to HH.ru API:")
+            print("📝 Sending skills to resume API:")
             print("   Format: Array of strings (names only)")
-            print("   ⚠️  Proficiency levels will default to 'Средний' on HH.ru")
+            print("   ⚠️  Proficiency levels will default to 'Средний'")
             print("   Levels:")
             for skill in skills {
                 print("      - \(skill.name) → user selected: \(skill.level.displayName)")
             }
-            print("   💡 Users must set levels manually on hh.ru after resume creation")
+            print("   💡 Users must set levels manually on the resume website after creation")
         }
 
         // Experience
@@ -299,7 +299,7 @@ class ResumeWizardData: ObservableObject {
         return result
     }
 
-    /// Parses Russian phone number into HH.ru API format
+    /// Parses Russian phone number into legacy API format
     /// Example: "79266140564" -> {"country": "7", "city": "926", "number": "6140564"}
     private func parsePhoneNumber(_ phone: String) -> [String: String] {
         // Remove all non-numeric characters
@@ -425,7 +425,7 @@ struct EducationEntry: Identifiable, Equatable {
     // 🐞 Bug fix: Support both existing education (from profile with HH ID) and new education
     var existingEducationId: String?  // Tracks if education came from profile (for UI/analytics, still sent to API with IDs)
 
-    // Education level (REQUIRED per HH.ru API - moved from step level to per-record level)
+    // Education level (moved from step level to per-record level)
     var educationLevel: EducationLevelItem?
 
     // Full fields for education (both new and from profile)
@@ -485,10 +485,10 @@ enum SkillLevel: String, CaseIterable, Identifiable {
         }
     }
 
-    /// API value for HH.ru skill_set transmission
-    /// Uses level.internal_id from HH.ru API
+    /// API value for legacy skill_set transmission
+    /// Uses level.internal_id from the source API
     var apiValue: String {
-        // Based on actual HH.ru API data:
+        // Based on actual source API data:
         // id: 8, internal_id: "base", rank: 1, name: "Базовый"
         // id: 9, internal_id: "middle", rank: 2, name: "Средний"
         // id: 10, internal_id: "advanced", rank: 3, name: "Продвинутый"

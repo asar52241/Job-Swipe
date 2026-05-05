@@ -9,9 +9,9 @@ final class TokenStorage {
     
     // MARK: - Keychain Keys
     private enum KeychainKey {
-        static let accessToken = "hh_access_token"
-        static let refreshToken = "hh_refresh_token"
-        static let tokenExpiration = "hh_token_expiration"
+        static let accessToken = "superjob_access_token"
+        static let refreshToken = "superjob_refresh_token"
+        static let tokenExpiration = "superjob_token_expiration"
     }
     
     // MARK: - Token Model
@@ -140,4 +140,4 @@ final class TokenStorage {
         
         SecItemDelete(query as CFDictionary)
     }
-} 
+}

@@ -243,7 +243,7 @@ struct ResumeWizardView: View {
                 .font(.title)
                 .fontWeight(.bold)
 
-            Text("Ваше резюме успешно создано и добавлено в HeadHunter")
+            Text("Ваше резюме успешно создано и добавлено в SuperJob")
                 .font(.body)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)

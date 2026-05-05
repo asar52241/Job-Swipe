@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Job Swipe (display name: "Hirely") is a Tinder-style job discovery iOS app built with SwiftUI. It integrates with the HeadHunter (HH.ru) API for job search, featuring swipe-based interactions, OAuth authentication, and resume-based job recommendations.
+Job Swipe (display name: "Hirely") is a Tinder-style job discovery iOS app built with SwiftUI. It integrates with the SuperJob API for job search, featuring swipe-based interactions, OAuth authentication, existing resume selection, and vacancy applications.
 
 ## Build & Test Commands
 
@@ -25,36 +25,30 @@ xcodebuild -scheme "Job Swipe" -configuration Release -sdk iphoneos
 
 ### Key Data Flow
 
-1. **Authentication**: `OAuthService` (singleton) manages OAuth 2.0 flow with HH.ru, stores tokens in Keychain via `TokenStorage`
+1. **Authentication**: `OAuthService` (singleton) manages OAuth 2.0 flow with SuperJob, stores tokens in Keychain via `TokenStorage`
 2. **Resume Selection**: User selects resume → `ResumeViewModel` posts notification → `JobViewModel` triggers job load
-3. **Job Fetching**: `APIService.loadJobsForResume()` uses 8-tier cascade filtering (0-7) → `JobDataAdapter` transforms HH.ru format to local `Job` model
+3. **Job Fetching**: `APIService.loadJobsForResume()` sends selected SuperJob resume ID to `/2.0/vacancies/` → `JobDataAdapter` transforms SuperJob format to local `Job` model
 4. **Swipe Deck**: `SwipeDeckViewModel` manages card stack, observes `JobViewModel.jobs`, triggers auto-load when ≤8 cards remain
 5. **Persistence**: `DataPersistence` saves swipe history to UserDefaults, tracks swiped job IDs for deduplication
 
-### 8-Tier Cascade Filtering (0-7)
+### SuperJob Search Flow
 
-The app progressively relaxes search criteria to ensure results:
-0. **HH Recommendations** (Priority): `/resumes/{id}/similar_vacancies` - personalized HH recommendations
-1. Role + Specialization + Area + Experience + Resume ID
-2. Role + Specialization + Area + Experience
-3. Role + Specialization + Area
-4. Role + Specialization only
-5. Text (resume title) + Area + Experience
-6. Text only
-7. Area + Experience
+The first migration phase intentionally uses existing SuperJob resumes only. Resume creation/editing opens SuperJob on the web.
 
-Tier 0 uses HH's dedicated recommendation endpoint. If empty/error, falls back to tiers 1-7.
-First non-empty tier wins. See `APIService.swift` lines 60-174.
+- Vacancies: `/2.0/vacancies/` with `page`, `count`, `town=4`, optional `keyword`, optional `id_resume`
+- Resumes: `/2.0/user_cvs/`, selected `id_cv` is stored in existing `selectedResumeId`
+- Applications: `/2.0/send_cv_on_vacancy/` with `id_cv`, `id_vacancy`, optional `comment`
+- Activity: `/2.0/messages/history/all/`, with best-effort merge from `/2.0/messages/`
 
 ## Key Services
 
 | Service | Purpose |
 |---------|---------|
 | `OAuthService` | Singleton for OAuth flow, token refresh (5-min expiry check), auth state |
-| `APIService` | HH.ru API client with cascade filtering, automatic 401 retry |
+| `APIService` | SuperJob API client with automatic 401/410 refresh retry |
 | `TokenStorage` | Keychain wrapper for secure token storage |
 | `DataPersistence` | UserDefaults storage for swipe history (limit: 1000 records) |
-| `JobDataAdapter` | Transforms HH.ru job format → local `Job` model, parses HTML to Markdown |
+| `JobDataAdapter` | Transforms SuperJob vacancy format → local `Job` model, parses HTML to Markdown |
 
 ## Project Rules
 
@@ -66,19 +60,21 @@ Detailed feature specs are in `/Project rules/`:
 
 ## Important Implementation Details
 
-- **OAuth URL Scheme**: `jobswipe://` (configured in Info.plist)
+- **OAuth URL Scheme**: `jobswipe://oauth` (configured in Info.plist)
 - **Light mode only**: App forces `.preferredColorScheme(.light)`
 - **Portrait only**: Both iPhone and iPad
 - **Auto-load threshold**: Fetches next page when ≤8 cards remain
 - **Token refresh**: Automatic refresh when token expires in <5 minutes
 - **Bug fix markers**: Search for "🐞 Bug fix:" comments for critical fixes (deduplication, undo logic)
+- **Secret key**: Read from `SUPERJOB_SECRET_KEY` build setting/Info.plist, never hardcode in Swift
 
 ## API Integration
 
-- **Base URL**: `https://api.hh.ru`
-- **OAuth**: `https://hh.ru/oauth/authorize` and `/oauth/token`
+- **Base URL**: `https://api.superjob.ru`
+- **OAuth**: `https://www.superjob.ru/authorize/`, `/2.0/oauth2/access_token/`, `/2.0/oauth2/refresh_token/`
+- **App header**: all SuperJob API requests must include `X-Api-App-Id`
 - **Rate limiting**: 429 status code handled
-- **Pagination**: 20 jobs per page (50 max for Tier 0), ordered by relevance
+- **Pagination**: SuperJob list responses use `objects`, `total`, and `more`
 
 ## Common Patterns
 

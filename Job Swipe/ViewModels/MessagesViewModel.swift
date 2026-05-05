@@ -56,13 +56,13 @@ class MessagesViewModel: ObservableObject {
         errorMessage = nil
 
         // TODO: Implement API call to /negotiations
-        // Future endpoint: GET https://api.hh.ru/negotiations
+        // Future endpoint: SuperJob messages API
         // Response will contain list of conversations with employers
 
         Task {
             await MainActor.run {
                 self.isLoading = false
-                // API integration pending - chats will be loaded from HH.ru
+                // API integration pending - chats will be loaded from SuperJob
                 self.chats = []
             }
         }
@@ -84,13 +84,13 @@ class MessagesViewModel: ObservableObject {
         errorMessage = nil
 
         // TODO: Implement API call to /negotiations/{id}/messages
-        // Future endpoint: GET https://api.hh.ru/negotiations/{negotiation_id}/messages
+        // Future endpoint: SuperJob message thread API
         // Response will contain messages for this specific conversation
 
         Task {
             await MainActor.run {
                 self.isLoading = false
-                // API integration pending - messages will be loaded from HH.ru
+                // API integration pending - messages will be loaded from SuperJob
                 self.messages[chatId] = []
             }
         }
@@ -108,7 +108,7 @@ class MessagesViewModel: ObservableObject {
         }
 
         // TODO: Implement API call to send message
-        // Future endpoint: POST https://api.hh.ru/negotiations/{negotiation_id}/messages
+        // Future endpoint: SuperJob send message API
         // Body: { "message": "text content" }
 
         Task {
@@ -156,7 +156,7 @@ class MessagesViewModel: ObservableObject {
     /// Marks all messages in a chat as read
     func markAsRead(chatId: String) {
         // TODO: Implement API call to mark messages as read
-        // Future endpoint: PUT https://api.hh.ru/negotiations/{negotiation_id}/messages/read
+        // Future endpoint: SuperJob mark message read API
 
         if let index = chats.firstIndex(where: { $0.id == chatId }) {
             var updatedChat = chats[index]

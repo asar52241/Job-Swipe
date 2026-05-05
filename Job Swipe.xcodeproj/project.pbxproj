@@ -24,6 +24,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		062EDD6A84FD4220BDEFD2D7 /* Secrets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.xcconfig; sourceTree = "<group>"; };
 		665EFAC32E283F930088DBCE /* Job Swipe.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Job Swipe.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		665EFAD32E283F950088DBCE /* Job SwipeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Job SwipeTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		665EFADD2E283F950088DBCE /* Job SwipeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Job SwipeUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -75,6 +76,7 @@
 		665EFABA2E283F930088DBCE = {
 			isa = PBXGroup;
 			children = (
+				062EDD6A84FD4220BDEFD2D7 /* Secrets.xcconfig */,
 				665EFAC52E283F930088DBCE /* Job Swipe */,
 				665EFAD62E283F950088DBCE /* Job SwipeTests */,
 				665EFAE02E283F950088DBCE /* Job SwipeUITests */,
@@ -390,6 +392,7 @@
 		};
 		665EFAE82E283F950088DBCE /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 062EDD6A84FD4220BDEFD2D7 /* Secrets.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -413,6 +416,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "mobile.Job-Swipe";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPERJOB_SECRET_KEY = "";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -421,6 +425,7 @@
 		};
 		665EFAE92E283F950088DBCE /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 062EDD6A84FD4220BDEFD2D7 /* Secrets.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -444,6 +449,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "mobile.Job-Swipe";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPERJOB_SECRET_KEY = "";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";

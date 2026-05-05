@@ -45,7 +45,7 @@ struct ProfileView: View {
                                         .font(.headline)
                                         .foregroundColor(.primary)
                                     
-                                    Text(oauthService.isAuthenticated ? "Авторизован в HeadHunter" : "Не авторизован")
+                                    Text(oauthService.isAuthenticated ? "Авторизован в SuperJob" : "Не авторизован")
                                         .font(.subheadline)
                                         .foregroundColor(.secondary)
                                 }
@@ -64,7 +64,7 @@ struct ProfileView: View {
                                         
                                         Spacer()
                                         
-                                        Text("HeadHunter API")
+                                        Text("SuperJob API")
                                             .font(.caption)
                                             .fontWeight(.medium)
                                             .foregroundColor(.green)
@@ -164,4 +164,4 @@ struct ProfileView: View {
 #Preview {
     ProfileView()
         .environmentObject(OAuthService.shared)
-} 
+}

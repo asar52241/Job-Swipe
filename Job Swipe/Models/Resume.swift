@@ -7,38 +7,36 @@
 
 import Foundation
 
-/// Resume model for HH.ru API responses
-struct Resume: Codable, Identifiable, Equatable {
+struct Resume: Decodable, Identifiable, Equatable {
     let id: String
     let title: String?
     let updatedAt: String
     let url: String?
     let isPublished: Bool?
     let status: ResumeStatus?
-    let area: HHArea?
-    let experience: HHExperience?
+    let area: SuperJobTown?
+    let experience: SuperJobNamedItem?
     let education: ResumeEducation?
     let totalExperience: ResumeTotalExperience?
-    // New fields from HH resume details
     let professionalRoles: [HHProfessionalRole]?
     let specializations: [ResumeSpecialization]?
-    // Progress field - contains mandatory unfilled fields
     let progress: ResumeProgress?
-    // 🔍 Debug: Skill set for reverse-engineering HH.ru API format
     let skillSet: SkillSet?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, url, area, experience, education
-        case updatedAt = "updated_at"
-        case isPublished = "published"
-        case status
-        case totalExperience = "total_experience"
-        case professionalRoles = "professional_roles"
-        case specializations = "specialization"
-        case progress = "_progress"
-        case skillSet = "skill_set"
+        case id
+        case idCv = "id_cv"
+        case lastProfession = "last_profession"
+        case profession
+        case dateLastModified = "date_last_modified"
+        case datePublished = "date_published"
+        case link
+        case shortLink = "short_link"
+        case published
+        case town
+        case experience
     }
-    
+
     init(
         id: String,
         title: String?,
@@ -46,12 +44,12 @@ struct Resume: Codable, Identifiable, Equatable {
         url: String?,
         isPublished: Bool?,
         status: ResumeStatus?,
-        area: HHArea?,
-        experience: HHExperience?,
-        education: ResumeEducation?,
-        totalExperience: ResumeTotalExperience?,
-        professionalRoles: [HHProfessionalRole]?,
-        specializations: [ResumeSpecialization]?,
+        area: SuperJobTown?,
+        experience: SuperJobNamedItem?,
+        education: ResumeEducation? = nil,
+        totalExperience: ResumeTotalExperience? = nil,
+        professionalRoles: [HHProfessionalRole]? = nil,
+        specializations: [ResumeSpecialization]? = nil,
         progress: ResumeProgress? = nil,
         skillSet: SkillSet? = nil
     ) {
@@ -70,70 +68,87 @@ struct Resume: Codable, Identifiable, Equatable {
         self.progress = progress
         self.skillSet = skillSet
     }
-    
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try container.decode(String.self, forKey: .id)
-        self.title = try? container.decodeIfPresent(String.self, forKey: .title)
-        self.updatedAt = (try? container.decode(String.self, forKey: .updatedAt)) ?? ""
-        self.url = try? container.decodeIfPresent(String.self, forKey: .url)
-        self.isPublished = try? container.decodeIfPresent(Bool.self, forKey: .isPublished)
-        self.status = try? container.decodeIfPresent(ResumeStatus.self, forKey: .status)
-        self.area = try? container.decodeIfPresent(HHArea.self, forKey: .area)
-        // experience can be an object or an array; we only care about id/name form if present
-        if let exp = try? container.decodeIfPresent(HHExperience.self, forKey: .experience) {
-            self.experience = exp
+        if let idCv = try? container.decodeFlexibleString(forKey: .idCv) {
+            id = idCv
         } else {
-            // Ignore array form
-            self.experience = nil
+            id = try container.decodeFlexibleString(forKey: .id)
         }
-        self.education = try? container.decodeIfPresent(ResumeEducation.self, forKey: .education)
-        self.totalExperience = try? container.decodeIfPresent(ResumeTotalExperience.self, forKey: .totalExperience)
-        self.professionalRoles = try? container.decodeIfPresent([HHProfessionalRole].self, forKey: .professionalRoles)
-        self.specializations = try? container.decodeIfPresent([ResumeSpecialization].self, forKey: .specializations)
-        self.progress = try? container.decodeIfPresent(ResumeProgress.self, forKey: .progress)
-        // 🔍 Debug: Decode skill_set to understand HH.ru API format
-        self.skillSet = try? container.decodeIfPresent(SkillSet.self, forKey: .skillSet)
+        title = (try? container.decodeIfPresent(String.self, forKey: .lastProfession)) ??
+            (try? container.decodeIfPresent(String.self, forKey: .profession))
+
+        let modifiedTimestamp = (try? container.decodeIfPresent(Int.self, forKey: .dateLastModified)) ??
+            (try? container.decodeIfPresent(Int.self, forKey: .datePublished))
+        updatedAt = Resume.isoString(fromUnixTime: modifiedTimestamp)
+
+        url = (try? container.decodeIfPresent(String.self, forKey: .link)) ??
+            (try? container.decodeIfPresent(String.self, forKey: .shortLink))
+
+        let publishedItem = try? container.decodeIfPresent(SuperJobNamedItem.self, forKey: .published)
+        status = publishedItem.map { ResumeStatus(superJobItem: $0) }
+        isPublished = publishedItem?.id == "1"
+        area = try? container.decodeIfPresent(SuperJobTown.self, forKey: .town)
+        experience = try? container.decodeIfPresent(SuperJobNamedItem.self, forKey: .experience)
+        education = nil
+        totalExperience = nil
+        professionalRoles = nil
+        specializations = nil
+        progress = nil
+        skillSet = nil
     }
-    
-    /// Formatted last update date for display
+
     var formattedUpdatedDate: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"
-        
-        if let date = formatter.date(from: updatedAt) {
-            let displayFormatter = DateFormatter()
-            displayFormatter.locale = Locale(identifier: "ru_RU")
-            displayFormatter.dateStyle = .medium
-            displayFormatter.timeStyle = .none
-            return displayFormatter.string(from: date)
+        guard let date = DateUtility.parseISODate(updatedAt) else {
+            return updatedAt
         }
-        
-        return updatedAt
+
+        let displayFormatter = DateFormatter()
+        displayFormatter.locale = Locale(identifier: "ru_RU")
+        displayFormatter.dateStyle = .medium
+        displayFormatter.timeStyle = .none
+        return displayFormatter.string(from: date)
     }
-    
-    /// Status text for display
+
     var statusText: String {
-        switch status?.id {
-        case "published":
-            return "Опубликовано"
-        case "blocked":
-            return "Заблокировано"
-        case "not_published":
-            return "Не опубликовано"
-        default:
-            return "Неизвестно"
+        status?.name ?? "Статус не указан"
+    }
+
+    private static func isoString(fromUnixTime timestamp: Int?) -> String {
+        guard let timestamp, timestamp > 0 else {
+            return ISO8601DateFormatter().string(from: Date())
         }
+        return ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(timestamp)))
     }
 }
 
-/// Resume status from HH.ru API
 struct ResumeStatus: Codable, Equatable {
     let id: String
     let name: String
+
+    init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    init(superJobItem: SuperJobNamedItem) {
+        switch superJobItem.id {
+        case "1":
+            id = "published"
+        case "4":
+            id = "blocked"
+        case "100":
+            id = "draft"
+        case "0", "10":
+            id = "not_published"
+        default:
+            id = superJobItem.id
+        }
+        name = superJobItem.title
+    }
 }
 
-/// Resume education information
 struct ResumeEducation: Codable, Equatable {
     let level: EducationLevel?
     let primary: [ResumeEducationItem]?
@@ -145,14 +160,13 @@ struct EducationLevel: Codable, Equatable {
 }
 
 struct ResumeEducationItem: Codable, Equatable {
-    // 🐞 Bug fix: Added ID fields to support referencing existing education
-    let id: String?  // ID of the education entry itself (if exists in profile)
+    let id: String?
     let name: String
-    let nameId: String?  // ID of the educational institution
+    let nameId: String?
     let organization: String?
-    let organizationId: String?  // ID of the faculty/organization
+    let organizationId: String?
     let result: String?
-    let resultId: String?  // ID of the specialization
+    let resultId: String?
     let year: Int?
 
     enum CodingKeys: String, CodingKey {
@@ -167,44 +181,15 @@ struct ResumeEducationItem: Codable, Equatable {
     }
 }
 
-/// Resume total experience information
 struct ResumeTotalExperience: Codable, Equatable {
     let months: Int?
-    
-    enum CodingKeys: String, CodingKey {
-        case months
-    }
-    
-    init(months: Int?) {
-        self.months = months
-    }
-    
-    init(from decoder: Decoder) throws {
-        // Try to decode as a single integer (HH.ru often returns total_experience as months Int)
-        if let singleValue = try? decoder.singleValueContainer(),
-           let intValue = try? singleValue.decode(Int.self) {
-            self.months = intValue
-            return
-        }
-        
-        // Fallback: decode as an object { "months": Int }
-        let container = try? decoder.container(keyedBy: CodingKeys.self)
-        self.months = try container?.decodeIfPresent(Int.self, forKey: .months)
-    }
-    
-    func encode(to encoder: Encoder) throws {
-        // Encode as integer months for simplicity
-        var singleValue = encoder.singleValueContainer()
-        try singleValue.encode(months)
-    }
-    
-    /// Formatted experience text for display
+
     var formattedExperience: String {
-        guard let months = months else { return "Опыт не указан" }
-        
+        guard let months else { return "Опыт не указан" }
+
         let years = months / 12
         let remainingMonths = months % 12
-        
+
         if years == 0 {
             return "\(remainingMonths) мес."
         } else if remainingMonths == 0 {
@@ -215,58 +200,64 @@ struct ResumeTotalExperience: Codable, Equatable {
     }
 }
 
-/// Response model for fetching resumes from HH.ru
-struct ResumeListResponse: Codable {
+struct ResumeListResponse: Decodable {
     let items: [Resume]
     let found: Int
     let pages: Int
     let page: Int
     let perPage: Int
-    
+
     enum CodingKeys: String, CodingKey {
         case items, found, pages, page
         case perPage = "per_page"
     }
-} 
 
-// New: HH professional role (id/name) used for vacancy filtering
+    init(items: [Resume], found: Int, pages: Int, page: Int, perPage: Int) {
+        self.items = items
+        self.found = found
+        self.pages = pages
+        self.page = page
+        self.perPage = perPage
+    }
+
+    init(listResponse: SuperJobListResponse<Resume>, page: Int, perPage: Int) {
+        self.items = listResponse.objects
+        self.found = listResponse.total
+        self.pages = listResponse.more ? page + 2 : page + 1
+        self.page = page
+        self.perPage = perPage
+    }
+}
+
 struct HHProfessionalRole: Codable, Equatable {
     let id: String
     let name: String
 }
 
-// New: Resume specialization structure returned in resume details
 struct ResumeSpecialization: Codable, Equatable {
     let id: String
     let name: String
 }
 
-/// Resume progress - tracks mandatory unfilled fields
 struct ResumeProgress: Codable, Equatable {
     let mandatory: [String]?
     let recommended: [String]?
     let percentage: Int?
 
-    /// Check if resume is ready for publication (all mandatory fields filled)
     var isReadyToPublish: Bool {
-        return mandatory?.isEmpty ?? true
+        mandatory?.isEmpty ?? true
     }
 
-    /// Get list of mandatory fields that are not yet filled
     var mandatoryFields: [String] {
-        return mandatory ?? []
+        mandatory ?? []
     }
 }
 
-// MARK: - 🔍 Debug: Skill Set Structures for API Format Discovery
-
-/// Individual skill with optional proficiency level
 struct SkillWithLevel: Codable, Equatable {
     let name: String
     let level: String?
 }
 
-/// Flexible enum to handle different possible skill_set formats from HH.ru API
 enum SkillSet: Codable, Equatable {
     case stringArray([String])
     case objectArray([SkillWithLevel])
@@ -274,20 +265,12 @@ enum SkillSet: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
 
-        // Try decoding as array of objects with levels (most likely format)
         if let objectArray = try? container.decode([SkillWithLevel].self) {
-            print("🔍 SKILL_SET FORMAT DISCOVERED: Array of objects with levels")
-            for skill in objectArray.prefix(3) {
-                print("   - \(skill.name): \(skill.level ?? "no level")")
-            }
             self = .objectArray(objectArray)
             return
         }
 
-        // Fallback to string array (current simple format)
         if let stringArray = try? container.decode([String].self) {
-            print("🔍 SKILL_SET FORMAT DISCOVERED: Array of strings (no levels)")
-            print("🔍 Sample: \(stringArray.prefix(3))")
             self = .stringArray(stringArray)
             return
         }

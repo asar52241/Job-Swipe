@@ -26,7 +26,8 @@ struct SwipeDeckView: View {
     // MARK: - Full-Screen Presentation State
     let cardNamespace: Namespace.ID
     @State private var selectedJob: Job? // Using item-based presentation instead of bool
-    @State private var showApplyToast: Bool = false
+    @State private var applyToastMessage: String?
+    @State private var isApplyToastError: Bool = false
     
     init(jobs: [Job], cardNamespace: Namespace.ID, onAutoLoadMore: (() -> Void)? = nil) {
         self.jobs = jobs
@@ -79,8 +80,8 @@ struct SwipeDeckView: View {
         }
 
         .overlay(alignment: .top) {
-            if showApplyToast {
-                ApplyToastView(text: "Отклик отправлен")
+            if let applyToastMessage {
+                ApplyToastView(text: applyToastMessage, isError: isApplyToastError)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .zIndex(2000)
             }
@@ -113,23 +114,6 @@ struct SwipeDeckView: View {
                     selectedJob = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                         handleButtonSwipe(.like)
-                    }
-                    // Apply to job when liking from full-screen detail
-                    Task {
-                        do {
-                            _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil)
-                            withAnimation(.easeInOut(duration: 0.25)) {
-                                showApplyToast = true
-                            }
-                            // Auto-hide toast
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                                withAnimation(.easeInOut(duration: 0.25)) {
-                                    showApplyToast = false
-                                }
-                            }
-                        } catch {
-                            print("❌ Failed to apply to job: \(error)")
-                        }
                     }
                 },
                 onFavorite: {
@@ -189,14 +173,22 @@ struct SwipeDeckView: View {
     // MARK: - Swipe Handling
     
     private func handleSwipeAction(_ action: SwipeAction) {
+        let jobToApply = action == .like ? swipeDeckViewModel.currentJob : nil
+
         withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
             swipeDeckViewModel.handleSwipe(action)
+        }
+
+        if let jobToApply {
+            submitApplication(for: jobToApply)
         }
     }
     
     private func handleButtonSwipe(_ action: SwipeAction) {
         switch action {
         case .like, .dislike:
+            let jobToApply = action == .like ? swipeDeckViewModel.currentJob : nil
+
             // Trigger programmatic swipe animation on the top card (visual first)
             programmaticSwipeTrigger = action
             
@@ -205,6 +197,9 @@ struct SwipeDeckView: View {
                 withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
                     swipeDeckViewModel.handleSwipe(action)
                 }
+            }
+            if let jobToApply {
+                submitApplication(for: jobToApply)
             }
             print("🎯 Button triggered \(action.emoji) \(action.description) - Animation starting")
         case .favorite:
@@ -218,8 +213,36 @@ struct SwipeDeckView: View {
             print("🎯 Button triggered ↶ Undo")
         }
     }
-    
 
+    private func submitApplication(for job: Job) {
+        Task {
+            do {
+                _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil)
+                await MainActor.run {
+                    showApplyToast("Отклик отправлен", isError: false)
+                }
+            } catch {
+                await MainActor.run {
+                    showApplyToast(error.localizedDescription, isError: true)
+                }
+                print("❌ Failed to apply to job: \(error)")
+            }
+        }
+    }
+
+    private func showApplyToast(_ message: String, isError: Bool) {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            applyToastMessage = message
+            isApplyToastError = isError
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                applyToastMessage = nil
+                isApplyToastError = false
+            }
+        }
+    }
     
     // MARK: - Card Styling Methods
     
@@ -282,9 +305,12 @@ struct SwipeDeckView: View {
 // MARK: - Toast View
 private struct ApplyToastView: View {
     let text: String
+    let isError: Bool
+
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "paperplane.fill").foregroundColor(.white)
+            Image(systemName: isError ? "exclamationmark.triangle.fill" : "paperplane.fill")
+                .foregroundColor(.white)
             Text(text)
                 .foregroundColor(.white)
                 .font(.subheadline)
@@ -292,7 +318,7 @@ private struct ApplyToastView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(Color.green.opacity(0.9))
+        .background((isError ? Color.orange : Color.green).opacity(0.9))
         .cornerRadius(12)
         .padding(.top, 10)
     }

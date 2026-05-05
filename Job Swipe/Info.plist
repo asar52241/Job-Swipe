@@ -16,9 +16,11 @@
     <string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key>
     <string>$(CURRENT_PROJECT_VERSION)</string>
-    <key>LSRequiresIPhoneOS</key>
-    <true/>
-    <key>UIApplicationSceneManifest</key>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>SUPERJOB_SECRET_KEY</key>
+	<string>$(SUPERJOB_SECRET_KEY)</string>
+	<key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>
         <false/>

@@ -1,0 +1,325 @@
+import Foundation
+
+typealias JobDetail = SuperJobVacancy
+
+struct JobSearchResponse: Decodable {
+    let items: [SuperJobVacancy]
+    let found: Int
+    let pages: Int
+    let page: Int
+    let perPage: Int
+
+    enum CodingKeys: String, CodingKey {
+        case items, found, pages, page
+        case perPage = "per_page"
+    }
+
+    init(items: [SuperJobVacancy], found: Int, pages: Int, page: Int, perPage: Int) {
+        self.items = items
+        self.found = found
+        self.pages = pages
+        self.page = page
+        self.perPage = perPage
+    }
+
+    init(listResponse: SuperJobListResponse<SuperJobVacancy>, page: Int, perPage: Int) {
+        self.items = listResponse.objects
+        self.found = listResponse.total
+        self.pages = listResponse.more ? page + 2 : page + 1
+        self.page = page
+        self.perPage = perPage
+    }
+}
+
+struct SuperJobListResponse<T: Decodable>: Decodable {
+    let objects: [T]
+    let total: Int
+    let more: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case objects
+        case total
+        case more
+    }
+
+    init(objects: [T], total: Int, more: Bool) {
+        self.objects = objects
+        self.total = total
+        self.more = more
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        objects = try container.decode([T].self, forKey: .objects)
+        total = (try container.decodeFlexibleIntIfPresent(forKey: .total)) ?? objects.count
+        more = (try container.decodeFlexibleBoolIfPresent(forKey: .more)) ?? false
+    }
+}
+
+struct SuperJobNamedItem: Decodable, Equatable, Hashable {
+    let id: String
+    let title: String
+
+    var name: String { title }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case name
+    }
+
+    init(id: String, title: String) {
+        self.id = id
+        self.title = title
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeFlexibleString(forKey: .id)
+        title = (try? container.decode(String.self, forKey: .title)) ??
+            (try? container.decode(String.self, forKey: .name)) ??
+            ""
+    }
+}
+
+struct SuperJobTown: Decodable, Equatable, Hashable {
+    let id: String
+    let title: String
+
+    var name: String { title }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case name
+    }
+
+    init(id: String, title: String) {
+        self.id = id
+        self.title = title
+    }
+
+    init(from decoder: Decoder) throws {
+        if let stringValue = try? decoder.singleValueContainer().decode(String.self) {
+            id = ""
+            title = stringValue
+            return
+        }
+
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? container.decodeFlexibleString(forKey: .id)) ?? ""
+        title = (try? container.decode(String.self, forKey: .title)) ??
+            (try? container.decode(String.self, forKey: .name)) ??
+            ""
+    }
+}
+
+struct SuperJobVacancy: Decodable, Identifiable, Equatable {
+    let id: String
+    let profession: String
+    let firmName: String?
+    let town: SuperJobTown?
+    let paymentFrom: Int?
+    let paymentTo: Int?
+    let payment: Int?
+    let currency: String?
+    let agreement: Bool?
+    let work: String?
+    let candidat: String?
+    let firmActivity: String?
+    let clientLogo: String?
+    let link: String?
+    let datePublished: Int?
+    let typeOfWork: SuperJobNamedItem?
+    let placeOfWork: SuperJobNamedItem?
+    let experience: SuperJobNamedItem?
+    let metro: [SuperJobNamedItem]?
+    let alreadySentOnVacancy: Bool?
+    let favorite: Bool?
+    let isArchive: Bool?
+    let isStorage: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case profession
+        case firmName = "firm_name"
+        case town
+        case paymentFrom = "payment_from"
+        case paymentTo = "payment_to"
+        case payment
+        case currency
+        case agreement
+        case work
+        case candidat
+        case firmActivity = "firm_activity"
+        case clientLogo = "client_logo"
+        case link
+        case datePublished = "date_published"
+        case typeOfWork = "type_of_work"
+        case placeOfWork = "place_of_work"
+        case experience
+        case metro
+        case alreadySentOnVacancy = "already_sent_on_vacancy"
+        case favorite
+        case isArchive = "is_archive"
+        case isStorage = "is_storage"
+    }
+
+    init(
+        id: String,
+        profession: String,
+        firmName: String? = nil,
+        town: SuperJobTown? = nil,
+        paymentFrom: Int? = nil,
+        paymentTo: Int? = nil,
+        payment: Int? = nil,
+        currency: String? = nil,
+        agreement: Bool? = nil,
+        work: String? = nil,
+        candidat: String? = nil,
+        firmActivity: String? = nil,
+        clientLogo: String? = nil,
+        link: String? = nil,
+        datePublished: Int? = nil,
+        typeOfWork: SuperJobNamedItem? = nil,
+        placeOfWork: SuperJobNamedItem? = nil,
+        experience: SuperJobNamedItem? = nil,
+        metro: [SuperJobNamedItem]? = nil,
+        alreadySentOnVacancy: Bool? = nil,
+        favorite: Bool? = nil,
+        isArchive: Bool? = nil,
+        isStorage: Bool? = nil
+    ) {
+        self.id = id
+        self.profession = profession
+        self.firmName = firmName
+        self.town = town
+        self.paymentFrom = paymentFrom
+        self.paymentTo = paymentTo
+        self.payment = payment
+        self.currency = currency
+        self.agreement = agreement
+        self.work = work
+        self.candidat = candidat
+        self.firmActivity = firmActivity
+        self.clientLogo = clientLogo
+        self.link = link
+        self.datePublished = datePublished
+        self.typeOfWork = typeOfWork
+        self.placeOfWork = placeOfWork
+        self.experience = experience
+        self.metro = metro
+        self.alreadySentOnVacancy = alreadySentOnVacancy
+        self.favorite = favorite
+        self.isArchive = isArchive
+        self.isStorage = isStorage
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeFlexibleString(forKey: .id)
+        profession = (try? container.decode(String.self, forKey: .profession)) ?? "Без названия"
+        firmName = try? container.decodeIfPresent(String.self, forKey: .firmName)
+        town = try? container.decodeIfPresent(SuperJobTown.self, forKey: .town)
+        paymentFrom = try container.decodeFlexibleIntIfPresent(forKey: .paymentFrom)
+        paymentTo = try container.decodeFlexibleIntIfPresent(forKey: .paymentTo)
+        payment = try container.decodeFlexibleIntIfPresent(forKey: .payment)
+        currency = try? container.decodeIfPresent(String.self, forKey: .currency)
+        agreement = try container.decodeFlexibleBoolIfPresent(forKey: .agreement)
+        work = try? container.decodeIfPresent(String.self, forKey: .work)
+        candidat = try? container.decodeIfPresent(String.self, forKey: .candidat)
+        firmActivity = try? container.decodeIfPresent(String.self, forKey: .firmActivity)
+        clientLogo = try? container.decodeIfPresent(String.self, forKey: .clientLogo)
+        link = try? container.decodeIfPresent(String.self, forKey: .link)
+        datePublished = try container.decodeFlexibleIntIfPresent(forKey: .datePublished)
+        typeOfWork = try? container.decodeIfPresent(SuperJobNamedItem.self, forKey: .typeOfWork)
+        placeOfWork = try? container.decodeIfPresent(SuperJobNamedItem.self, forKey: .placeOfWork)
+        experience = try? container.decodeIfPresent(SuperJobNamedItem.self, forKey: .experience)
+        metro = try? container.decodeIfPresent([SuperJobNamedItem].self, forKey: .metro)
+        alreadySentOnVacancy = try container.decodeFlexibleBoolIfPresent(forKey: .alreadySentOnVacancy)
+        favorite = try container.decodeFlexibleBoolIfPresent(forKey: .favorite)
+        isArchive = try container.decodeFlexibleBoolIfPresent(forKey: .isArchive)
+        isStorage = try container.decodeFlexibleBoolIfPresent(forKey: .isStorage)
+    }
+}
+
+struct SuperJobApplyResponse: Codable, Equatable {
+    let result: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case result
+    }
+
+    init(result: Bool) {
+        self.result = result
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        result = (try container.decodeFlexibleBoolIfPresent(forKey: .result)) ?? false
+    }
+}
+
+extension KeyedDecodingContainer {
+    func decodeFlexibleString(forKey key: Key) throws -> String {
+        if let string = try? decode(String.self, forKey: key) {
+            return string
+        }
+        if let int = try? decode(Int.self, forKey: key) {
+            return String(int)
+        }
+        if let double = try? decode(Double.self, forKey: key) {
+            return String(Int(double))
+        }
+        throw DecodingError.typeMismatch(
+            String.self,
+            DecodingError.Context(codingPath: codingPath + [key], debugDescription: "Expected String or number")
+        )
+    }
+
+    func decodeFlexibleStringIfPresent(forKey key: Key) throws -> String? {
+        if (try? decodeNil(forKey: key)) == true {
+            return nil
+        }
+        return try? decodeFlexibleString(forKey: key)
+    }
+
+    func decodeFlexibleIntIfPresent(forKey key: Key) throws -> Int? {
+        if (try? decodeNil(forKey: key)) == true {
+            return nil
+        }
+        if let int = try? decode(Int.self, forKey: key) {
+            return int
+        }
+        if let string = try? decode(String.self, forKey: key),
+           let int = Int(string) {
+            return int
+        }
+        if let double = try? decode(Double.self, forKey: key) {
+            return Int(double)
+        }
+        return nil
+    }
+
+    func decodeFlexibleBoolIfPresent(forKey key: Key) throws -> Bool? {
+        if (try? decodeNil(forKey: key)) == true {
+            return nil
+        }
+        if let bool = try? decode(Bool.self, forKey: key) {
+            return bool
+        }
+        if let int = try? decode(Int.self, forKey: key) {
+            return int != 0
+        }
+        if let string = try? decode(String.self, forKey: key) {
+            let normalized = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if ["1", "true", "yes"].contains(normalized) {
+                return true
+            }
+            if ["0", "false", "no"].contains(normalized) {
+                return false
+            }
+        }
+        return nil
+    }
+}

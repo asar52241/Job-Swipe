@@ -68,10 +68,10 @@ class ResumeViewModel: ObservableObject {
     
     // MARK: - Public Methods
     
-    /// Loads resumes from HH.ru API
+    /// Loads resumes from SuperJob API
     func loadResumes() {
         guard isAuthenticated else {
-            errorMessage = "Для просмотра резюме необходимо войти в аккаунт HeadHunter"
+            errorMessage = "Для просмотра резюме необходимо войти в аккаунт SuperJob"
             return
         }
         
@@ -98,7 +98,7 @@ class ResumeViewModel: ObservableObject {
                         self.saveSelectedResume()
                     }
                     
-                    print("✅ Loaded \(response.items.count) resumes from HH.ru API")
+                    print("✅ Loaded \(response.items.count) resumes from SuperJob API")
                 }
                 
             } catch APIError.authenticationRequired {
@@ -144,7 +144,7 @@ class ResumeViewModel: ObservableObject {
                         @unknown default:
                             print("   - Unknown decoding error: \(decodingError)")
                         }
-                        self.errorMessage = "Ошибка формата данных от HH.ru API"
+                        self.errorMessage = "Ошибка формата данных от SuperJob API"
                     } else {
                         self.errorMessage = error.localizedDescription
                         print("❌ Non-decoding error: \(error)")
@@ -233,4 +233,4 @@ class ResumeViewModel: ObservableObject {
             UserDefaults.standard.removeObject(forKey: selectedResumeTitleKey)
         }
     }
-} 
+}

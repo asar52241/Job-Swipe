@@ -1,3 +1,6 @@
+# Secrets (never commit real keys)
+Secrets.xcconfig
+
 # Xcode
 build/
 DerivedData/

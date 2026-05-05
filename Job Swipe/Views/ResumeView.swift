@@ -10,7 +10,7 @@ import SwiftUI
 struct ResumeView: View {
     @StateObject private var resumeViewModel = ResumeViewModel()
     @EnvironmentObject private var oauthService: OAuthService
-    @State private var showResumeWizard = false
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         ZStack {
@@ -70,13 +70,6 @@ struct ResumeView: View {
                 Text(errorMessage)
             }
         }
-        .fullScreenCover(isPresented: $showResumeWizard) {
-            ResumeWizardView()
-                .onDisappear {
-                    // Refresh resumes after wizard closes
-                    resumeViewModel.refreshResumes()
-                }
-        }
     }
     
     // MARK: - Subviews
@@ -104,7 +97,7 @@ struct ResumeView: View {
                 .fontWeight(.bold)
                 .foregroundColor(.primary)
             
-            Text("Для просмотра резюме необходимо войти в аккаунт HeadHunter")
+            Text("Для просмотра резюме необходимо войти в аккаунт SuperJob")
                 .font(.body)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
@@ -124,18 +117,18 @@ struct ResumeView: View {
                 .fontWeight(.bold)
                 .foregroundColor(.primary)
 
-            Text("Создайте резюме, чтобы получать подходящие вакансии")
+            Text("Создайте резюме на SuperJob, чтобы получать подходящие вакансии и отправлять отклики")
                 .font(.body)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
 
             Button {
-                showResumeWizard = true
+                openSuperJobResumePage()
             } label: {
                 HStack {
-                    Image(systemName: "plus.circle.fill")
-                    Text("Создать резюме")
+                    Image(systemName: "arrow.up.right.square")
+                    Text("Создать резюме на SuperJob")
                 }
                 .frame(maxWidth: .infinity)
                 .padding()
@@ -168,12 +161,12 @@ struct ResumeView: View {
             LazyVStack(spacing: 16) {
                 // Create new resume button
                 Button {
-                    showResumeWizard = true
+                    openSuperJobResumePage()
                 } label: {
                     HStack {
-                        Image(systemName: "plus.circle.fill")
+                        Image(systemName: "arrow.up.right.square")
                             .font(.title3)
-                        Text("Создать новое резюме")
+                        Text("Создать или редактировать на SuperJob")
                             .fontWeight(.medium)
                     }
                     .frame(maxWidth: .infinity)
@@ -198,6 +191,12 @@ struct ResumeView: View {
                 }
             }
             .padding(.horizontal)
+        }
+    }
+
+    private func openSuperJobResumePage() {
+        if let url = URL(string: "https://www.superjob.ru/resume/") {
+            openURL(url)
         }
     }
 }
@@ -342,4 +341,4 @@ struct ResumeCardView: View {
 #Preview {
     ResumeView()
         .environmentObject(OAuthService.shared)
-} 
+}

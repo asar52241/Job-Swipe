@@ -121,7 +121,7 @@ class ResumeWizardViewModel: ObservableObject {
 
         guard validateCurrentStep() else { return }
 
-        // ✅ Special handling for profession step (like HH.ru)
+        // Special handling for profession step
         if currentStep == .profession {
             if wizardData.selectedProfessionalRole == nil {
                 // User typed text without selecting role → show specialization screen
@@ -571,8 +571,8 @@ class ResumeWizardViewModel: ObservableObject {
                 print("======================\n")
 
                 if fromProfile > 0 {
-                    print("ℹ️ NOTE: Education from profile will be sent WITH original HH.ru IDs")
-                    print("ℹ️ HH.ru will use these IDs to link to existing records (no duplicates)")
+                    print("ℹ️ NOTE: Education from profile will be sent WITH original SuperJob IDs")
+                    print("ℹ️ SuperJob will use these IDs to link to existing records (no duplicates)")
                 }
 
                 let resumeData = wizardData.toAPIFormat()
@@ -588,7 +588,7 @@ class ResumeWizardViewModel: ObservableObject {
 
                 // ℹ️ Skill levels feature disabled
                 // Skills are sent as simple strings without level information
-                // Users can set levels manually on hh.ru after resume creation
+                // Users can set levels manually on SuperJob after resume creation
 
                 // ✅ Use /resumes/{id}/conditions endpoint to check if ready to publish
                 // This endpoint is specifically designed for publish validation
@@ -626,7 +626,7 @@ class ResumeWizardViewModel: ObservableObject {
                     Не заполнены обязательные поля:
                     • \(fieldNames)
 
-                    Пожалуйста, заполните эти поля через сайт HeadHunter.
+                    Пожалуйста, заполните эти поля через сайт SuperJob.
                     """
                     self.showError = true
                     print("⚠️ Resume not ready to publish. Missing fields: \(missingFields)")
@@ -641,7 +641,7 @@ class ResumeWizardViewModel: ObservableObject {
     }
 
     private func validateAllSteps() -> Bool {
-        // Check required fields per HH.ru API documentation
+        // Check required fields from API documentation
         // ✅ professional_roles is OPTIONAL - title (position text) is what matters
         let hasPosition = !wizardData.position.trimmingCharacters(in: .whitespaces).isEmpty
         let hasName = !wizardData.firstName.isEmpty && !wizardData.lastName.isEmpty

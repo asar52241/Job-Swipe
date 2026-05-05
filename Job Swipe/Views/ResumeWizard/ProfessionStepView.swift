@@ -218,7 +218,7 @@ struct ProfessionStepView: View {
         viewModel.wizardData.position = role.name
         viewModel.professionSearchText = ""
 
-        // ✅ HH.ru behavior: When user selects a specific role,
+        // Legacy behavior: When user selects a specific role,
         // go directly to next step (skip specialization screen)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             withAnimation {
