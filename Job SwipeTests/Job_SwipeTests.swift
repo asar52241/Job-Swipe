@@ -325,9 +325,101 @@ struct Job_SwipeTests {
         #expect(!viewModel.isLoading, "Should not be loading without authentication")
     }
 
+    @Test("Favorites and undo do not hide jobs from the deck")
+    func dataPersistenceDismissedJobState() {
+        let dataPersistence = DataPersistence.shared
+        dataPersistence.clearSwipeHistory()
+        defer { dataPersistence.clearSwipeHistory() }
+
+        dataPersistence.saveSwipe(
+            jobId: "job-1",
+            action: .favorite,
+            jobTitle: "iOS Developer",
+            jobCompany: "Acme"
+        )
+        #expect(!dataPersistence.hasDismissedJob("job-1"))
+
+        dataPersistence.saveSwipe(
+            jobId: "job-1",
+            action: .like,
+            jobTitle: "iOS Developer",
+            jobCompany: "Acme"
+        )
+        #expect(dataPersistence.hasDismissedJob("job-1"))
+
+        dataPersistence.saveSwipe(
+            jobId: "job-1",
+            action: .undo,
+            jobTitle: "iOS Developer",
+            jobCompany: "Acme"
+        )
+        #expect(!dataPersistence.hasDismissedJob("job-1"))
+        #expect(!dataPersistence.isJobLiked("job-1"))
+
+        dataPersistence.saveSwipe(
+            jobId: "job-2",
+            action: .dislike,
+            jobTitle: "Designer",
+            jobCompany: "Studio"
+        )
+        #expect(dataPersistence.getDismissedJobIds() == Set(["job-2"]))
+    }
+
+    @Test("Swipe deck can show viewed jobs again without clearing history")
+    func swipeDeckCanShowViewedJobsAgain() {
+        let dataPersistence = DataPersistence.shared
+        dataPersistence.clearSwipeHistory()
+        defer { dataPersistence.clearSwipeHistory() }
+
+        let jobs = [
+            makeJob(id: "job-1"),
+            makeJob(id: "job-1"),
+            makeJob(id: "job-2")
+        ]
+
+        dataPersistence.saveSwipe(
+            jobId: "job-1",
+            action: .like,
+            jobTitle: "iOS Developer",
+            jobCompany: "Acme"
+        )
+        dataPersistence.saveSwipe(
+            jobId: "job-2",
+            action: .dislike,
+            jobTitle: "Designer",
+            jobCompany: "Studio"
+        )
+
+        let viewModel = SwipeDeckViewModel()
+        viewModel.setJobs(jobs)
+
+        #expect(!viewModel.hasCurrentCard)
+        #expect(viewModel.totalJobs == 0)
+
+        viewModel.showViewedJobsAgain(jobs)
+
+        #expect(viewModel.hasCurrentCard)
+        #expect(viewModel.totalJobs == 2)
+        #expect(viewModel.currentJob?.id == "job-1")
+    }
+
     private func decode<T: Decodable>(_ type: T.Type, from json: String) throws -> T {
         let data = try #require(json.data(using: .utf8))
         return try JSONDecoder.superJob.decode(type, from: data)
+    }
+
+    private func makeJob(id: String) -> Job {
+        Job(
+            id: id,
+            title: "iOS Developer",
+            company: "Acme",
+            location: "Москва",
+            salary: "100 000 ₽",
+            description: "Build apps",
+            companyDescription: "Tech company",
+            requirements: [],
+            responsibilities: []
+        )
     }
 
     private func makeUnauthenticatedJobViewModel() -> JobViewModel {

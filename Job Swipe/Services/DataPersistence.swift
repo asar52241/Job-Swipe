@@ -92,6 +92,43 @@ class DataPersistence {
     func hasSwipedOnJob(_ jobId: String) -> Bool {
         return getSwipeHistory().contains { $0.jobId == jobId }
     }
+
+    /// Checks if a job has been dismissed from the deck.
+    /// Favorites do not dismiss a card, and undo makes the card eligible again.
+    func hasDismissedJob(_ jobId: String) -> Bool {
+        var isDismissed = false
+
+        for record in getSwipeHistory(for: jobId) {
+            switch record.action {
+            case .like, .dislike:
+                isDismissed = true
+            case .undo:
+                isDismissed = false
+            case .favorite:
+                break
+            }
+        }
+
+        return isDismissed
+    }
+
+    /// Gets job IDs that should not be shown in the swipe deck anymore.
+    func getDismissedJobIds() -> Set<String> {
+        var dismissedByJobId: [String: Bool] = [:]
+
+        for record in getSwipeHistory() {
+            switch record.action {
+            case .like, .dislike:
+                dismissedByJobId[record.jobId] = true
+            case .undo:
+                dismissedByJobId[record.jobId] = false
+            case .favorite:
+                break
+            }
+        }
+
+        return Set(dismissedByJobId.compactMap { $0.value ? $0.key : nil })
+    }
     
     /// Gets the last swipe action for a job
     func getLastSwipeAction(for jobId: String) -> SwipeAction? {
@@ -236,7 +273,7 @@ class DataPersistence {
         var likedJobs = getLikedJobs()
         var dislikedJobs = getDislikedJobs()
         var favoritedJobs = getFavoritedJobs()
-        
+
         // For favorite action, we only toggle the favorite status
         // and don't remove from other lists since favorites don't dismiss jobs
         switch action {
@@ -262,10 +299,19 @@ class DataPersistence {
                 favoritedJobs.append(jobId)
             }
         case .undo:
-            // Don't add to any list for undo
-            break
+            // Undo reopens the card, so remove the last dismissive state from quick lists.
+            likedJobs.removeAll { $0 == jobId }
+            dislikedJobs.removeAll { $0 == jobId }
         }
-        
+
+        // 🐞 Bug fix: cap quick-lookup arrays alongside the bounded swipe history
+        // (1000 records). Without this they grow indefinitely and serialize larger
+        // and larger UserDefaults values.
+        let maxJobIds = 1000
+        if likedJobs.count > maxJobIds { likedJobs = Array(likedJobs.suffix(maxJobIds)) }
+        if dislikedJobs.count > maxJobIds { dislikedJobs = Array(dislikedJobs.suffix(maxJobIds)) }
+        if favoritedJobs.count > maxJobIds { favoritedJobs = Array(favoritedJobs.suffix(maxJobIds)) }
+
         userDefaults.set(likedJobs, forKey: likedJobsKey)
         userDefaults.set(dislikedJobs, forKey: dislikedJobsKey)
         userDefaults.set(favoritedJobs, forKey: favoritedJobsKey)

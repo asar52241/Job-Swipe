@@ -34,7 +34,7 @@ class SwipeDeckViewModel: ObservableObject {
     
     func setJobs(_ jobs: [Job]) {
         // 🐞 Bug fix: Filter out already-swiped jobs
-        let unseenJobs = filterUnseenJobs(jobs)
+        let unseenJobs = uniqueJobs(filterUnseenJobs(jobs))
         
         self.jobs = unseenJobs
         currentIndex = 0
@@ -49,7 +49,7 @@ class SwipeDeckViewModel: ObservableObject {
     // 🐞 Bug fix: New method to append jobs without showing already-swiped ones
     func appendNewJobs(_ newJobs: [Job]) {
         // Filter out jobs that have already been swiped
-        let unseenNewJobs = filterUnseenJobs(newJobs)
+        let unseenNewJobs = uniqueJobs(filterUnseenJobs(newJobs))
         
         // Only append truly new jobs that we haven't seen before
         let currentJobIds = Set(jobs.map { $0.id })
@@ -59,6 +59,19 @@ class SwipeDeckViewModel: ObservableObject {
         updateSwipedJobIds()
         
         print("📝 Appended \(newJobs.count) new jobs, \(filteredNewJobs.count) are unseen and unique")
+    }
+
+    func showViewedJobsAgain(_ allJobs: [Job]) {
+        jobs = uniqueJobs(allJobs)
+        currentIndex = 0
+        hasLooped = true
+        swipeDirection = nil
+        lastSwipedJob = nil
+        lastAutoLoadIndex = -1
+        updateTotalSwipeCount()
+        updateSwipedJobIds()
+
+        print("🔁 Showing \(jobs.count) viewed jobs again")
     }
     
     func evaluateSwipe(translation: CGSize, velocity: CGSize) -> SwipeAction? {
@@ -104,11 +117,15 @@ class SwipeDeckViewModel: ObservableObject {
         if currentIndex < jobs.count - 1 {
             currentIndex += 1
             hasLooped = false
-            
+
             // ✨ Check if we need to auto-load more jobs
             checkAndTriggerAutoLoad()
         } else {
-            // 🐞 Bug fix: Instead of looping, try to load more jobs
+            // 🐞 Bug fix: advance past the last card so undo references the
+            // correct (last-swiped) job instead of the one before it.
+            if currentIndex < jobs.count {
+                currentIndex = jobs.count
+            }
             print("🔄 Reached end of jobs - triggering auto-load")
             onAutoLoadMore?()
         }
@@ -139,14 +156,23 @@ class SwipeDeckViewModel: ObservableObject {
     // 🐞 Bug fix: Private helper methods for managing swiped jobs
     private func filterUnseenJobs(_ jobsToFilter: [Job]) -> [Job] {
         return jobsToFilter.filter { job in
-            !dataPersistence.hasSwipedOnJob(job.id)
+            !dataPersistence.hasDismissedJob(job.id)
+        }
+    }
+
+    private func uniqueJobs(_ jobsToFilter: [Job]) -> [Job] {
+        var seenJobIds: Set<String> = []
+
+        return jobsToFilter.filter { job in
+            guard !seenJobIds.contains(job.id) else { return false }
+            seenJobIds.insert(job.id)
+            return true
         }
     }
     
     private func updateSwipedJobIds() {
-        // Update our local cache of swiped job IDs from persistent storage
-        let allSwipedRecords = dataPersistence.getSwipeHistory()
-        swipedJobIds = Set(allSwipedRecords.map { $0.jobId })
+        // Update our local cache of job IDs dismissed from the deck.
+        swipedJobIds = dataPersistence.getDismissedJobIds()
     }
     
     // MARK: - Computed Properties
@@ -158,6 +184,11 @@ class SwipeDeckViewModel: ObservableObject {
     
     var hasJobs: Bool {
         !jobs.isEmpty
+    }
+
+    /// True when there's a card in front of the user (i.e. not past the end of the deck).
+    var hasCurrentCard: Bool {
+        currentIndex < jobs.count
     }
     
     var remainingJobs: Int {
@@ -208,36 +239,24 @@ class SwipeDeckViewModel: ObservableObject {
     }
     
     func undoLastSwipe() {
-        if currentIndex > 0 {
-            let previousJob = jobs[currentIndex - 1]
-            
-            // 🐞 Bug fix: Remove from swiped jobs when undoing
-            swipedJobIds.remove(previousJob.id)
-            
-            // Log the undo action
-            logSwipeAction(job: previousJob, action: .undo)
-            
-            currentIndex -= 1
-            swipeDirection = .undo
-            totalSwipes += 1
-            hasLooped = false
-            print("↶ Undo: Going back to previous job")
-        } else if hasLooped && !jobs.isEmpty {
-            // If we're at the beginning and have looped, go to the last job
-            let lastJob = jobs[jobs.count - 1]
-            
-            // 🐞 Bug fix: Remove from swiped jobs when undoing
-            swipedJobIds.remove(lastJob.id)
-            
-            // Log the undo action
-            logSwipeAction(job: lastJob, action: .undo)
-            
-            currentIndex = jobs.count - 1
-            swipeDirection = .undo
-            totalSwipes += 1
-            hasLooped = false
-            print("↶ Undo: Going back to last job (was at beginning after loop)")
-        }
+        guard currentIndex > 0 else { return }
+
+        // After swiping past the last card, currentIndex == jobs.count.
+        // Step back to the actual last-swiped job (jobs.count - 1), not currentIndex - 1.
+        let targetIndex = min(currentIndex - 1, jobs.count - 1)
+        let previousJob = jobs[targetIndex]
+
+        // 🐞 Bug fix: Remove from swiped jobs when undoing
+        swipedJobIds.remove(previousJob.id)
+
+        // Log the undo action
+        logSwipeAction(job: previousJob, action: .undo)
+
+        currentIndex = targetIndex
+        swipeDirection = .undo
+        totalSwipes += 1
+        hasLooped = false
+        print("↶ Undo: Going back to previous job")
     }
     
     // MARK: - Data Persistence Methods
@@ -291,6 +310,17 @@ class SwipeDeckViewModel: ObservableObject {
     func isCurrentJobFavorited() -> Bool {
         guard let currentJob = currentJob else { return false }
         return dataPersistence.isJobFavorited(currentJob.id)
+    }
+
+    /// Check if a specific job is favorited
+    func isJobFavorited(_ jobId: String) -> Bool {
+        dataPersistence.isJobFavorited(jobId)
+    }
+
+    /// Toggle favorite for a specific job
+    func toggleFavorite(for job: Job) {
+        logSwipeAction(job: job, action: .favorite)
+        print("⭐ Toggled favorite: \(job.title) at \(job.company)")
     }
     
     /// Get swipe statistics
