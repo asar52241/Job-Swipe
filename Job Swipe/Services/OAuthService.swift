@@ -10,7 +10,28 @@ final class OAuthService: ObservableObject, @unchecked Sendable {
     @Published var authenticationError: String?
 
     private let tokenStorage = TokenStorage.shared
+
+    private let stateLock = NSLock()
     private var authorizationCodeInFlight: String?
+    private var refreshTask: Task<Void, Error>?
+
+    /// Atomically claims a callback code. Returns `true` if this is the first
+    /// time we see this code (caller should proceed); `false` if it is a duplicate.
+    private func claimAuthorizationCode(_ code: String) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        if authorizationCodeInFlight == code {
+            return false
+        }
+        authorizationCodeInFlight = code
+        return true
+    }
+
+    private func clearAuthorizationCode() {
+        stateLock.lock()
+        authorizationCodeInFlight = nil
+        stateLock.unlock()
+    }
 
     // MARK: - OAuth Configuration
     private struct OAuthConfig {
@@ -40,9 +61,12 @@ final class OAuthService: ObservableObject, @unchecked Sendable {
 
         isAuthenticating = true
         authenticationError = nil
-        authorizationCodeInFlight = nil
+        clearAuthorizationCode()
 
-        let authURL = buildAuthorizationURL()
+        guard let authURL = buildAuthorizationURL() else {
+            handleAuthenticationFailure()
+            return
+        }
 
         DispatchQueue.main.async {
             UIApplication.shared.open(authURL) { [weak self] success in
@@ -78,38 +102,28 @@ final class OAuthService: ObservableObject, @unchecked Sendable {
             return
         }
 
-        guard authorizationCodeInFlight != code else {
+        guard claimAuthorizationCode(code) else {
             print("ℹ️ Ignoring duplicate OAuth callback")
             return
         }
-        authorizationCodeInFlight = code
-        
+
         print("✅ Authorization code received: \(String(code.prefix(10)))...")
-        
-        DispatchQueue.main.async {
-            
-        }
-        
+
         // Exchange code for tokens
         Task {
             await exchangeCodeForTokens(code: code)
         }
     }
-    
+
     /// Manually handle callback for web redirect URLs
     func handleWebCallback(code: String) {
-        guard authorizationCodeInFlight != code else {
+        guard claimAuthorizationCode(code) else {
             print("ℹ️ Ignoring duplicate OAuth callback")
             return
         }
-        authorizationCodeInFlight = code
 
         print("🔗 Handling web callback with code: \(String(code.prefix(10)))...")
-        
-        DispatchQueue.main.async {
-            
-        }
-        
+
         Task {
             await exchangeCodeForTokens(code: code)
         }
@@ -131,18 +145,18 @@ final class OAuthService: ObservableObject, @unchecked Sendable {
         guard let tokenInfo = tokenStorage.getTokenInfo() else {
             throw OAuthError.notAuthenticated
         }
-        
+
         // If token is expired or expiring soon, refresh it
         if tokenInfo.isExpired || tokenInfo.isExpiringSoon {
-            try await refreshTokens(using: tokenInfo.refreshToken)
-            
+            try await performSerializedRefresh(using: tokenInfo.refreshToken)
+
             // Get updated token info
             guard let updatedTokenInfo = tokenStorage.getTokenInfo() else {
                 throw OAuthError.tokenRefreshFailed
             }
             return updatedTokenInfo.accessToken
         }
-        
+
         return tokenInfo.accessToken
     }
 
@@ -151,19 +165,46 @@ final class OAuthService: ObservableObject, @unchecked Sendable {
             throw OAuthError.notAuthenticated
         }
 
-        try await refreshTokens(using: tokenInfo.refreshToken)
+        try await performSerializedRefresh(using: tokenInfo.refreshToken)
+    }
+
+    /// Coalesces concurrent refresh attempts onto a single in-flight Task.
+    /// Subsequent callers await the existing refresh and then re-read the keychain
+    /// instead of consuming the refresh token a second time.
+    private func performSerializedRefresh(using refreshToken: String) async throws {
+        stateLock.lock()
+        if let existing = refreshTask {
+            stateLock.unlock()
+            try await existing.value
+            return
+        }
+
+        let task = Task { [weak self] in
+            defer {
+                self?.stateLock.lock()
+                self?.refreshTask = nil
+                self?.stateLock.unlock()
+            }
+            try await self?.refreshTokens(using: refreshToken)
+        }
+        refreshTask = task
+        stateLock.unlock()
+
+        try await task.value
     }
     
     // MARK: - Private Methods
     
-    private func buildAuthorizationURL() -> URL {
-        var components = URLComponents(string: "\(OAuthConfig.authBaseURL)/authorize/")!
+    private func buildAuthorizationURL() -> URL? {
+        guard var components = URLComponents(string: "\(OAuthConfig.authBaseURL)/authorize/") else {
+            return nil
+        }
         components.queryItems = [
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "client_id", value: OAuthConfig.clientId),
             URLQueryItem(name: "redirect_uri", value: OAuthConfig.redirectURI)
         ]
-        return components.url!
+        return components.url
     }
     
     private func exchangeCodeForTokens(code: String) async {
@@ -187,11 +228,11 @@ final class OAuthService: ObservableObject, @unchecked Sendable {
                 expiresIn: TimeInterval(tokenResponse.expiresIn)
             )
             
+            clearAuthorizationCode()
             DispatchQueue.main.async {
                 self.isAuthenticated = true
                 self.isAuthenticating = false
                 self.authenticationError = nil
-                self.authorizationCodeInFlight = nil
             }
             
             print("✅ OAuth tokens obtained and stored successfully")
@@ -203,19 +244,17 @@ final class OAuthService: ObservableObject, @unchecked Sendable {
     }
     
     private func handleAuthenticationFailure() {
+        clearAuthorizationCode()
         DispatchQueue.main.async {
             self.isAuthenticating = false
             self.authenticationError = "Не удалось войти через SuperJob. Попробуйте обычный вход или чистую сессию."
-            
-            self.authorizationCodeInFlight = nil
         }
     }
 
     private func cancelAuthentication() {
+        clearAuthorizationCode()
         DispatchQueue.main.async {
             self.isAuthenticating = false
-            
-            self.authorizationCodeInFlight = nil
         }
     }
     
@@ -236,7 +275,9 @@ final class OAuthService: ObservableObject, @unchecked Sendable {
             throw OAuthError.configurationMissing("SUPERJOB_SECRET_KEY")
         }
 
-        let url = URL(string: "\(OAuthConfig.apiBaseURL)/2.0/oauth2/access_token/")!
+        guard let url = URL(string: "\(OAuthConfig.apiBaseURL)/2.0/oauth2/access_token/") else {
+            throw OAuthError.invalidResponse
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -275,21 +316,20 @@ final class OAuthService: ObservableObject, @unchecked Sendable {
             throw OAuthError.configurationMissing("SUPERJOB_SECRET_KEY")
         }
 
-        var components = URLComponents(string: "\(OAuthConfig.apiBaseURL)/2.0/oauth2/refresh_token/")!
-        components.queryItems = [
-            URLQueryItem(name: "refresh_token", value: refreshToken),
-            URLQueryItem(name: "client_id", value: OAuthConfig.clientId),
-            URLQueryItem(name: "client_secret", value: clientSecret)
-        ]
-
-        guard let url = components.url else {
+        guard let url = URL(string: "\(OAuthConfig.apiBaseURL)/2.0/oauth2/refresh_token/") else {
             throw OAuthError.invalidResponse
         }
 
         var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.setValue(clientSecret, forHTTPHeaderField: "X-Api-App-Id")
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(clientSecret, forHTTPHeaderField: "X-Api-App-Id")
+        request.httpBody = formURLEncodedData([
+            "refresh_token": refreshToken,
+            "client_id": OAuthConfig.clientId,
+            "client_secret": clientSecret
+        ])
 
         let (data, response) = try await URLSession.shared.data(for: request)
 
