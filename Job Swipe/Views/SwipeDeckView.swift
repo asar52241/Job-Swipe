@@ -11,6 +11,8 @@ import Combine
 struct SwipeDeckView: View {
     let jobs: [Job]
     let onAutoLoadMore: (() -> Void)? // ✨ New callback parameter
+    let canLoadMore: Bool
+    let isLoadingMore: Bool
     @StateObject private var swipeDeckViewModel = SwipeDeckViewModel()
     
     private let maxVisibleCards = 3
@@ -28,10 +30,19 @@ struct SwipeDeckView: View {
     @State private var selectedJob: Job? // Using item-based presentation instead of bool
     @State private var applyToastMessage: String?
     @State private var isApplyToastError: Bool = false
+    @State private var submittedJobIds: Set<String> = []
     
-    init(jobs: [Job], cardNamespace: Namespace.ID, onAutoLoadMore: (() -> Void)? = nil) {
+    init(
+        jobs: [Job],
+        cardNamespace: Namespace.ID,
+        canLoadMore: Bool = false,
+        isLoadingMore: Bool = false,
+        onAutoLoadMore: (() -> Void)? = nil
+    ) {
         self.jobs = jobs
         self.cardNamespace = cardNamespace
+        self.canLoadMore = canLoadMore
+        self.isLoadingMore = isLoadingMore
         self.onAutoLoadMore = onAutoLoadMore
     }
     
@@ -40,29 +51,41 @@ struct SwipeDeckView: View {
             // Cards area
             GeometryReader { geometry in
                 ZStack {
-                    ForEach(Array(swipeDeckViewModel.visibleJobs.enumerated()), id: \.element.id) { index, job in
-                        JobCardView(
-                            job: job,
-                            onSwipe: { action in
-                                handleSwipeAction(action)
-                            },
-                            externalSwipeTrigger: index == 0 ? programmaticSwipeTrigger : nil,
-                            isInteractive: index == 0,
-                            onTap: {
-                                guard index == 0 else { return }
-                                // Set selectedJob - this will trigger fullScreenCover(item:)
-                                selectedJob = job
+                    if swipeDeckViewModel.hasCurrentCard {
+                        ForEach(Array(swipeDeckViewModel.visibleJobs.enumerated()), id: \.element.id) { index, job in
+                            JobCardView(
+                                job: job,
+                                onSwipe: { action in
+                                    handleSwipeAction(action)
+                                },
+                                externalSwipeTrigger: index == 0 ? programmaticSwipeTrigger : nil,
+                                isInteractive: index == 0,
+                                onTap: {
+                                    guard index == 0 else { return }
+                                    // Set selectedJob - this will trigger fullScreenCover(item:)
+                                    selectedJob = job
+                                }
+                            )
+                            .matchedGeometryEffect(id: job.id, in: cardNamespace)
+                            .frame(width: cardWidth, height: cardHeight)
+                            .scaleEffect(scaleForCard(at: index))
+                            .offset(y: offsetForCard(at: index))
+                            .zIndex(Double(maxVisibleCards - index))
+                            .opacity(opacityForCard(at: index))
+                            .allowsHitTesting(index == 0)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        EmptyDeckView(
+                            canLoadMore: canLoadMore,
+                            isLoading: isLoadingMore,
+                            onLoadMore: onAutoLoadMore,
+                            onShowViewedAgain: jobs.isEmpty ? nil : {
+                                swipeDeckViewModel.showViewedJobsAgain(jobs)
                             }
                         )
-                        .matchedGeometryEffect(id: job.id, in: cardNamespace)
-                        .frame(width: cardWidth, height: cardHeight)
-                        .scaleEffect(scaleForCard(at: index))
-                        .offset(y: offsetForCard(at: index))
-                        .zIndex(Double(maxVisibleCards - index))
-                        .opacity(opacityForCard(at: index))
-                        .allowsHitTesting(index == 0)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     
                     // Expanded overlay moved to root overlay
                 }
@@ -70,13 +93,15 @@ struct SwipeDeckView: View {
             }
             
             // Bottom buttons
-            BottomButtonsView(
-                onLike: { handleButtonSwipe(.like) },
-                onPass: { handleButtonSwipe(.dislike) },
-                onFavorite: { handleButtonSwipe(.favorite) },
-                isFavorited: swipeDeckViewModel.isCurrentJobFavorited(),
-                onUndo: swipeDeckViewModel.currentIndex > 0 || swipeDeckViewModel.hasLooped ? { handleButtonSwipe(.undo) } : nil
-            )
+            if swipeDeckViewModel.hasCurrentCard {
+                BottomButtonsView(
+                    onLike: { handleButtonSwipe(.like) },
+                    onPass: { handleButtonSwipe(.dislike) },
+                    onFavorite: { handleButtonSwipe(.favorite) },
+                    isFavorited: swipeDeckViewModel.isCurrentJobFavorited(),
+                    onUndo: swipeDeckViewModel.currentIndex > 0 ? { handleButtonSwipe(.undo) } : nil
+                )
+            }
         }
 
         .overlay(alignment: .top) {
@@ -92,6 +117,14 @@ struct SwipeDeckView: View {
         .onChange(of: jobs) { oldJobs, newJobs in
             updateJobsInViewModel(newJobs, isInitialLoad: false)
         }
+        .onChange(of: isLoadingMore) { oldValue, newValue in
+            guard oldValue && !newValue else { return }
+            requestMoreJobsIfNeeded()
+        }
+        .onChange(of: canLoadMore) { oldValue, newValue in
+            guard newValue else { return }
+            requestMoreJobsIfNeeded()
+        }
         .onChange(of: programmaticSwipeTrigger) { oldValue, newValue in
             // Reset trigger after it's been processed
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
@@ -103,7 +136,7 @@ struct SwipeDeckView: View {
             // Now the view only appears when selectedJob has a valid value
             VacancyDetailFullScreen(
                 job: job,
-                isFavorited: swipeDeckViewModel.isCurrentJobFavorited(),
+                isFavorited: swipeDeckViewModel.isJobFavorited(job.id),
                 onDislike: {
                     selectedJob = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
@@ -117,7 +150,7 @@ struct SwipeDeckView: View {
                     }
                 },
                 onFavorite: {
-                    swipeDeckViewModel.favoriteCurrentJob()
+                    swipeDeckViewModel.toggleFavorite(for: job)
                 },
                 onDismiss: {
                     selectedJob = nil
@@ -137,6 +170,7 @@ struct SwipeDeckView: View {
             swipeDeckViewModel.setJobs(newJobs)
             swipeDeckViewModel.onAutoLoadMore = onAutoLoadMore
             print("🔄 Initial load: \(newJobs.count) jobs")
+            requestMoreJobsIfNeeded()
             return
         }
         
@@ -153,6 +187,16 @@ struct SwipeDeckView: View {
             swipeDeckViewModel.setJobs(newJobs)
             print("🔄 Complete replacement: \(newJobs.count) jobs")
         }
+
+        requestMoreJobsIfNeeded()
+    }
+
+    private func requestMoreJobsIfNeeded() {
+        guard !swipeDeckViewModel.hasCurrentCard else { return }
+        guard canLoadMore && !isLoadingMore else { return }
+
+        print("🔄 Deck has no visible jobs, requesting the next API page")
+        onAutoLoadMore?()
     }
     
     // 🐞 Bug fix: Detect if new jobs array is an append operation
@@ -215,6 +259,15 @@ struct SwipeDeckView: View {
     }
 
     private func submitApplication(for job: Job) {
+        // 🐞 Bug fix: skip if an application for this job is already in flight or sent.
+        // Prevents double-submission when the user taps Like twice before the
+        // delayed handleSwipe() advances currentIndex.
+        guard !submittedJobIds.contains(job.id) else {
+            print("⚠️ Skipping duplicate application for \(job.id)")
+            return
+        }
+        submittedJobIds.insert(job.id)
+
         Task {
             do {
                 _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil)
@@ -223,6 +276,7 @@ struct SwipeDeckView: View {
                 }
             } catch {
                 await MainActor.run {
+                    submittedJobIds.remove(job.id)
                     showApplyToast(error.localizedDescription, isError: true)
                 }
                 print("❌ Failed to apply to job: \(error)")
@@ -302,6 +356,76 @@ struct SwipeDeckView: View {
     }
 }
 
+private struct EmptyDeckView: View {
+    let canLoadMore: Bool
+    let isLoading: Bool
+    let onLoadMore: (() -> Void)?
+    let onShowViewedAgain: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: 16) {
+            if isLoading {
+                ProgressView()
+                    .tint(NeonTheme.accent)
+                    .scaleEffect(1.35)
+                    .padding(.bottom, 4)
+            } else {
+                Image(systemName: "checkmark.circle")
+                    .font(.system(size: 46, weight: .medium))
+                    .foregroundColor(NeonTheme.accent)
+            }
+
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(NeonTheme.text)
+
+            Text(message)
+                .font(.system(size: 14))
+                .foregroundColor(NeonTheme.muted)
+                .multilineTextAlignment(.center)
+
+            if canLoadMore, let onLoadMore, !isLoading {
+                Button("Загрузить ещё", action: onLoadMore)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(NeonTheme.accentText)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(NeonTheme.accent)
+                    .clipShape(Capsule())
+                    .padding(.top, 4)
+            } else if let onShowViewedAgain, !isLoading {
+                Button("Показать снова", action: onShowViewedAgain)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(NeonTheme.accentText)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(NeonTheme.accent)
+                    .clipShape(Capsule())
+                    .padding(.top, 4)
+            }
+        }
+        .padding(.horizontal, 24)
+    }
+
+    private var title: String {
+        if isLoading {
+            return "Ищем еще вакансии"
+        }
+
+        return canLoadMore ? "Новых вакансий пока нет" : "Вы просмотрели все вакансии"
+    }
+
+    private var message: String {
+        if isLoading {
+            return "Текущая выдача уже просмотрена, загружаем следующую."
+        }
+
+        return canLoadMore
+            ? "Все вакансии из текущей выдачи уже просмотрены."
+            : "В доступной выдаче больше нет новых карточек."
+    }
+}
+
 // MARK: - Toast View
 private struct ApplyToastView: View {
     let text: String
@@ -310,15 +434,15 @@ private struct ApplyToastView: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "paperplane.fill")
-                .foregroundColor(.white)
+                .foregroundColor(isError ? .white : NeonTheme.accentText)
             Text(text)
-                .foregroundColor(.white)
+                .foregroundColor(isError ? .white : NeonTheme.accentText)
                 .font(.subheadline)
                 .fontWeight(.semibold)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background((isError ? Color.orange : Color.green).opacity(0.9))
+        .background(isError ? NeonTheme.passRed.opacity(0.9) : NeonTheme.accent.opacity(0.9))
         .cornerRadius(12)
         .padding(.top, 10)
     }

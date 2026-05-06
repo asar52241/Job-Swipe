@@ -2,8 +2,6 @@
 //  SwipeView.swift
 //  Job Swipe
 //
-//  Created by Vlad Kistenev on 16.07.2025.
-//
 
 import SwiftUI
 
@@ -11,296 +9,302 @@ struct SwipeView: View {
     @StateObject private var jobViewModel = JobViewModel()
     @StateObject private var swipeDeckViewModel = SwipeDeckViewModel()
     @EnvironmentObject private var oauthService: OAuthService
-    
-    // Expand-in-place state
+
     @Namespace private var globalCardNamespace
     @State private var expandedJobId: String?
     @State private var isExpanded: Bool = false
-    
+
     var body: some View {
-        NavigationView {
-            ZStack {
-                // Background color
-                Color(red: 246/255, green: 246/255, blue: 246/255)
-                    .ignoresSafeArea()
-                
-                VStack(spacing: 16) {
-                    // Header with progress and auth controls
-                    VStack(spacing: 8) {
-                        // Top bar with title and refresh
-                        HStack {
-                            Text("Hirely")
-                                .font(.largeTitle)
-                                .fontWeight(.bold)
-                                .foregroundColor(.primary)
-                            
-                            Spacer()
-                            
-                            // Refresh button
-                            Button {
-                                jobViewModel.refreshJobs()
-                            } label: {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.title2)
-                                    .foregroundColor(.blue)
+        ZStack {
+            NeonTheme.bg.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                neonHeader
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
+                    .padding(.bottom, 4)
+
+                liveSignalBar
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 14)
+
+                // Main content
+                if jobViewModel.isLoading && !jobViewModel.hasJobs {
+                    NeonLoadingView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let errorMessage = jobViewModel.errorMessage {
+                    NeonErrorView(message: errorMessage) {
+                        jobViewModel.refreshJobs()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if jobViewModel.hasJobs {
+                    SwipeDeckView(
+                        jobs: jobViewModel.jobs,
+                        cardNamespace: globalCardNamespace,
+                        canLoadMore: jobViewModel.hasMoreJobs,
+                        isLoadingMore: jobViewModel.isLoading,
+                        onAutoLoadMore: {
+                            if jobViewModel.isAuthenticated && jobViewModel.hasMoreJobs && !jobViewModel.isLoading {
+                                jobViewModel.loadMoreJobs()
                             }
                         }
-                    }
-                    .padding(.horizontal)
-                    .padding(.top)
-                    
-                    // Loop indicator
-                    if swipeDeckViewModel.hasLooped {
-                        loopIndicator
-                    }
-                    
-                    // Main content
-                    if jobViewModel.isLoading {
-                        LoadingView()
-                    } else if let errorMessage = jobViewModel.errorMessage {
-                        ErrorView(message: errorMessage) {
-                            jobViewModel.refreshJobs()
-                        }
-                    } else if jobViewModel.hasJobs {
-                        SwipeDeckView(
-                            jobs: jobViewModel.jobs,
-                            cardNamespace: globalCardNamespace,
-                            onAutoLoadMore: {
-                                // ✨ Auto-load more jobs when needed
-                                if jobViewModel.isAuthenticated && jobViewModel.hasMoreJobs && !jobViewModel.isLoading {
-                                    jobViewModel.loadMoreJobs()
-                                }
-                            }
-                        )
-                        .padding(.horizontal)
-                        // 🐞 Bug fix: Removed redundant onAppear and onChange since SwipeDeckView handles updates internally
-                    } else {
-                        EmptyStateView {
-                            jobViewModel.refreshJobs()
-                        }
-                    }
-                    
-                    Spacer()
+                    )
+                    .padding(.horizontal, 18)
+                } else {
+                    NeonEmptyView { jobViewModel.refreshJobs() }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
-        .navigationTitle("Поиск")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(isExpanded ? .hidden : .visible, for: .tabBar)
-        .overlay {
-            // Full-screen expanded overlay
+        .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) {
             if isExpanded, let expandedId = expandedJobId, let job = jobViewModel.job(withId: expandedId) {
-                ZStack {
-                    // Full screen dim including status bar, nav, and tab bar
-                    Color.black.opacity(0.4)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .ignoresSafeArea(.all, edges: .all)
-                        .onTapGesture { 
-                            closeExpanded()
-                        }
-                        .transition(.opacity)
-                        .zIndex(900)
-                    
-                    // Expanded card content
-                    VStack(spacing: 0) {
-                        // Proper top safe area spacing (44pt minimum from system UI)
-                        Spacer(minLength: (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.windows.first?.safeAreaInsets.top ?? 0) + 44)
-                        ExpandedJobCardContainer(
-                            job: job,
-                            namespace: globalCardNamespace,
-                            maxContainerHeight: min(UIScreen.main.bounds.height * 0.75, 650),
-                            isFavorited: swipeDeckViewModel.isCurrentJobFavorited(),
-                            onDislike: {
-                                closeExpanded()
-                                // Handle dislike action
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                                    swipeDeckViewModel.handleSwipe(.dislike)
-                                }
-                            },
-                            onLike: {
-                                closeExpanded()
-                                // Handle like + apply
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                                    swipeDeckViewModel.handleSwipe(.like)
-                                }
-                                Task {
-                                    do {
-                                        _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil)
-                                        // Could show apply toast here if needed
-                                    } catch {
-                                        print("❌ Failed to apply to job: \(error)")
-                                    }
-                                }
-                            },
-                            onFavorite: {
-                                swipeDeckViewModel.favoriteCurrentJob()
-                            },
-                            onClose: {
-                                closeExpanded()
-                            }
-                        )
-                        .zIndex(1000)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.scale.combined(with: .opacity))
-                    .zIndex(1001)
-                }
-
-                // Bottom action buttons for expanded view - Glassmorphism style
-                if isExpanded {
-                    GeometryReader { screenGeometry in
-                        VStack {
-                            Spacer()
-
-                            // Glassmorphism action panel
-                            BottomButtonsView(
-                                onLike: {
-                                    closeExpanded()
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                                        swipeDeckViewModel.handleSwipe(.like)
-                                    }
-                                    Task {
-                                        do {
-                                            _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil)
-                                        } catch {
-                                            print("Failed to apply to job: \(error)")
-                                        }
-                                    }
-                                },
-                                onPass: {
-                                    closeExpanded()
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                                        swipeDeckViewModel.handleSwipe(.dislike)
-                                    }
-                                },
-                                onFavorite: {
-                                    swipeDeckViewModel.favoriteCurrentJob()
-                                },
-                                isFavorited: swipeDeckViewModel.isCurrentJobFavorited(),
-                                onBack: {
-                                    closeExpanded()
-                                }
-                            )
-                            .padding(.bottom, 12 + screenGeometry.safeAreaInsets.bottom)
-                        }
-                    }
-                    .zIndex(1002)
-                }
+                expandedOverlay(job: job)
             }
         }
         .onAppear {
-            // 🐞 Bug fix: Always try to load jobs if we don't have any and are authenticated
-            if !jobViewModel.hasJobs && !jobViewModel.isLoading {
-                if jobViewModel.isAuthenticated {
-                    jobViewModel.loadJobs()
-                } else {
-                    // Clear any previous error messages when not authenticated
-                    jobViewModel.clearError()
-                }
+            if !jobViewModel.hasJobs && !jobViewModel.isLoading && jobViewModel.isAuthenticated {
+                jobViewModel.loadJobs()
             }
         }
         .onChange(of: jobViewModel.isAuthenticated) { _, isAuthenticated in
-            // 🐞 Bug fix: Load jobs when authentication status changes to true
-            if isAuthenticated {
-                jobViewModel.ensureJobsLoaded()
+            if isAuthenticated { jobViewModel.ensureJobsLoaded() }
+        }
+    }
+
+    // MARK: - Header
+
+    private var neonHeader: some View {
+        HStack {
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(NeonTheme.accent)
+                        .frame(width: 30, height: 30)
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(NeonTheme.accentText)
+                }
+                Text("hirely")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(NeonTheme.text)
+                    .kerning(-0.5)
+            }
+
+            Spacer()
+
+            HStack(spacing: 8) {
+                headerIconButton(systemName: "magnifyingglass")
+                headerIconButton(systemName: "slider.horizontal.3")
             }
         }
     }
-    
-    // MARK: - Helper Methods
-    
+
+    private func headerIconButton(systemName: String) -> some View {
+        Button(action: {}) {
+            Image(systemName: systemName)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundColor(NeonTheme.text)
+                .frame(width: 36, height: 36)
+                .background(NeonTheme.surface)
+                .clipShape(Circle())
+                .overlay(Circle().stroke(NeonTheme.border, lineWidth: 1))
+        }
+    }
+
+    // MARK: - Live Signal Bar
+
+    private var liveSignalBar: some View {
+        HStack(spacing: 0) {
+            // Left lime badge — job count
+            HStack(spacing: 6) {
+                Text("\(jobViewModel.jobs.count)")
+                    .font(.system(size: 14, weight: .heavy, design: .monospaced))
+                Text("NEW")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .opacity(0.85)
+            }
+            .foregroundColor(NeonTheme.accentText)
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .background(NeonTheme.accent)
+            .clipShape(
+                .rect(topLeadingRadius: 10, bottomLeadingRadius: 10, bottomTrailingRadius: 0, topTrailingRadius: 0)
+            )
+            .overlay(
+                UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: 10, bottomTrailingRadius: 0, topTrailingRadius: 0)
+                    .stroke(NeonTheme.accent, lineWidth: 1)
+            )
+
+            // Right side — status + pulse dot
+            HStack(spacing: 6) {
+                Text("обновлено")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(NeonTheme.text)
+                Text("сейчас")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(NeonTheme.muted)
+                Spacer()
+                PulseDot()
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .background(NeonTheme.surface)
+            .clipShape(
+                .rect(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 10, topTrailingRadius: 10)
+            )
+            .overlay(
+                UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 10, topTrailingRadius: 10)
+                    .stroke(NeonTheme.border, lineWidth: 1)
+            )
+        }
+    }
+
+    // MARK: - Expanded overlay (preserved from original)
+
+    @ViewBuilder
+    private func expandedOverlay(job: Job) -> some View {
+        ZStack {
+            Color.black.opacity(0.5)
+                .ignoresSafeArea()
+                .onTapGesture { closeExpanded() }
+                .zIndex(900)
+
+            VStack(spacing: 0) {
+                Spacer(minLength: (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.windows.first?.safeAreaInsets.top ?? 0) + 44)
+                ExpandedJobCardContainer(
+                    job: job,
+                    namespace: globalCardNamespace,
+                    maxContainerHeight: min(UIScreen.main.bounds.height * 0.75, 650),
+                    isFavorited: swipeDeckViewModel.isCurrentJobFavorited(),
+                    onDislike: {
+                        closeExpanded()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                            swipeDeckViewModel.handleSwipe(.dislike)
+                        }
+                    },
+                    onLike: {
+                        closeExpanded()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                            swipeDeckViewModel.handleSwipe(.like)
+                        }
+                        Task {
+                            do { _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil) }
+                            catch { print("❌ Failed to apply: \(error)") }
+                        }
+                    },
+                    onFavorite: { swipeDeckViewModel.favoriteCurrentJob() },
+                    onClose: { closeExpanded() }
+                )
+                .zIndex(1000)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .zIndex(1001)
+        }
+        .transition(.opacity)
+    }
+
     private func closeExpanded() {
         withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) {
             isExpanded = false
             expandedJobId = nil
         }
-        // Notify SwipeDeckView to reset its state
         NotificationCenter.default.post(name: NSNotification.Name("ResetExpandedState"), object: nil)
-    }
-    
-    // MARK: - Loop Indicator
-    
-    @ViewBuilder
-    private var loopIndicator: some View {
-        HStack {
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .foregroundColor(.orange)
-            Text("Вы просмотрели все вакансии! Показываем их снова.")
-                .font(.subheadline)
-                .foregroundColor(.orange)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color.orange.opacity(0.1))
-        .cornerRadius(20)
-        .transition(.scale.combined(with: .opacity))
-        .animation(.spring(response: 0.5, dampingFraction: 0.8), value: swipeDeckViewModel.hasLooped)
     }
 }
 
-// MARK: - Supporting Views
+// MARK: - Pulse Dot
 
-struct LoadingView: View {
+struct PulseDot: View {
+    @State private var pulsing = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(NeonTheme.accent.opacity(0.4))
+                .frame(width: 16, height: 16)
+                .scaleEffect(pulsing ? 2.2 : 1.0)
+                .opacity(pulsing ? 0 : 0.5)
+            Circle()
+                .fill(Color(hex: "65D900"))
+                .frame(width: 8, height: 8)
+        }
+        .frame(width: 16, height: 16)
+        .onAppear {
+            withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
+                pulsing = true
+            }
+        }
+    }
+}
+
+// MARK: - Neon Loading / Error / Empty
+
+struct NeonLoadingView: View {
     var body: some View {
         VStack(spacing: 16) {
             ProgressView()
-                .scaleEffect(1.5)
-            Text("Загружаем отличные вакансии...")
-                .font(.headline)
-                .foregroundColor(.secondary)
+                .tint(NeonTheme.accent)
+                .scaleEffect(1.4)
+            Text("Ищем вакансии...")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundColor(NeonTheme.muted)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-struct ErrorView: View {
+struct NeonErrorView: View {
     let message: String
     let onRetry: () -> Void
-    
+
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 20) {
             Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 50))
-                .foregroundColor(.orange)
-            
+                .font(.system(size: 44, weight: .medium))
+                .foregroundColor(NeonTheme.passRed)
             Text("Что-то пошло не так")
-                .font(.headline)
-            
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(NeonTheme.text)
             Text(message)
-                .font(.body)
-                .foregroundColor(.secondary)
+                .font(.system(size: 14))
+                .foregroundColor(NeonTheme.muted)
                 .multilineTextAlignment(.center)
-            
             Button("Попробовать снова", action: onRetry)
-                .buttonStyle(.borderedProminent)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(NeonTheme.accentText)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .background(NeonTheme.accent)
+                .clipShape(Capsule())
         }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 32)
     }
 }
 
-struct EmptyStateView: View {
+struct NeonEmptyView: View {
     let onRefresh: () -> Void
-    
+
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 20) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 50))
-                .foregroundColor(.blue)
-            
+                .font(.system(size: 44, weight: .medium))
+                .foregroundColor(NeonTheme.accent)
             Text("Нет доступных вакансий")
-                .font(.headline)
-            
-            Text("Попробуйте обновить список или проверьте подключение к интернету")
-                .font(.body)
-                .foregroundColor(.secondary)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(NeonTheme.text)
+            Text("Попробуйте обновить список")
+                .font(.system(size: 14))
+                .foregroundColor(NeonTheme.muted)
                 .multilineTextAlignment(.center)
-            
             Button("Обновить", action: onRefresh)
-                .buttonStyle(.borderedProminent)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(NeonTheme.accentText)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .background(NeonTheme.accent)
+                .clipShape(Capsule())
         }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 32)
     }
 }
 

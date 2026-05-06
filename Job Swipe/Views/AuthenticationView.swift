@@ -69,7 +69,7 @@ struct AuthenticationView: View {
             Spacer()
         }
         .padding()
-        .background(Color(.systemBackground))
+        .background(NeonTheme.bg)
     }
 }
 

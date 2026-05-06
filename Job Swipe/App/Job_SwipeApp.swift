@@ -15,7 +15,7 @@ struct Job_SwipeApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(oauthService)
-                .preferredColorScheme(.light) // Force light mode
+                .preferredColorScheme(.dark)
                 .onOpenURL { url in
                     handleURL(url)
                 }
