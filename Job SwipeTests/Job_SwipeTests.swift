@@ -53,6 +53,85 @@ struct Job_SwipeTests {
         #expect(job.requirements == ["Swift", "UIKit"])
     }
 
+    @Test("Job adapter extracts requirements from structured vacancy text")
+    func jobAdapterExtractsRequirementsFromStructuredVacancyText() throws {
+        let structuredText = """
+        <p><strong>О компании:</strong> В Tiffany & Co. радость лежит в основе всего, что мы делаем.</p>
+        <p><strong>О роли:</strong> Менеджер формирует визуальные стандарты бренда.</p>
+        <p><strong>Ключевые обязанности:</strong></p>
+        <ul>
+          <li>Управление созданием и соблюдением глобальных стандартов визуального мерчандайзинга</li>
+          <li>Разработка обучающих программ для розничных команд</li>
+        </ul>
+        <p><strong>Требования:</strong></p>
+        <ul>
+          <li>Опыт в визуальном мерчандайзинге премиального бренда</li>
+          <li>Уверенный английский язык</li>
+        </ul>
+        <p><strong>Мы предлагаем:</strong> Официальное оформление и ДМС.</p>
+        """
+
+        let vacancy = SuperJobVacancy(
+            id: "structured",
+            profession: "Менеджер по визуальному мерчандайзингу",
+            candidat: structuredText
+        )
+
+        let job = JobDataAdapter.shared.convertSuperJobVacancy(vacancy)
+
+        #expect(job.requirements == [
+            "Опыт в визуальном мерчандайзинге премиального бренда",
+            "Уверенный английский язык"
+        ])
+        #expect(job.responsibilities == [
+            "Управление созданием и соблюдением глобальных стандартов визуального мерчандайзинга",
+            "Разработка обучающих программ для розничных команд"
+        ])
+        #expect(!job.requirements.joined(separator: " ").contains("О компании"))
+        #expect(!job.requirements.joined(separator: " ").contains("О роли"))
+    }
+
+    @Test("Job adapter extracts line-heading requirements")
+    func jobAdapterExtractsLineHeadingRequirements() throws {
+        let structuredText = """
+        О компании
+        Мы ищем любознательных, амбициозных людей, готовых мыслить масштабно.
+        О роли
+        Стажер присоединится к команде Amazon Flex.
+        Основные обязанности
+        Стратегия и консультирование бизнес-партнеров.
+        Участие в проектах улучшения процессов.
+        Типичный день
+        Встречи с наставником и командой.
+        Базовые требования
+        На момент подачи заявки вы обучаетесь на предпоследнем курсе бакалавриата.
+        Способность взаимодействовать с кросс-функциональными командами.
+        Предпочтительные требования
+        Английский язык на уровне Upper-Intermediate.
+        """
+
+        let vacancy = SuperJobVacancy(
+            id: "line-headings",
+            profession: "Стажер по управлению программами",
+            candidat: structuredText
+        )
+
+        let job = JobDataAdapter.shared.convertSuperJobVacancy(vacancy)
+
+        #expect(job.requirements == [
+            "На момент подачи заявки вы обучаетесь на предпоследнем курсе бакалавриата.",
+            "Способность взаимодействовать с кросс-функциональными командами.",
+            "Английский язык на уровне Upper-Intermediate."
+        ])
+        #expect(job.responsibilities == [
+            "Стратегия и консультирование бизнес-партнеров.",
+            "Участие в проектах улучшения процессов."
+        ])
+        #expect(!job.requirements.joined(separator: " ").contains("О компании"))
+        #expect(!job.requirements.joined(separator: " ").contains("О роли"))
+        #expect(!job.requirements.joined(separator: " ").contains("Типичный день"))
+    }
+
     @Test("SuperJob vacancy detail decodes flexible fields")
     func superJobVacancyDetailDecodesFlexibleFields() throws {
         let json = """

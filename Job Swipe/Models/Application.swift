@@ -213,10 +213,13 @@ struct SuperJobApplication: Decodable, Equatable {
         message = try container.decodeFlexibleBoolIfPresent(forKey: .message)
         hasUpdates = (try container.decodeFlexibleBoolIfPresent(forKey: .new)) ?? false
 
-        id = decodedId ??
-            [resumeId.map(String.init), vacancyId.map(String.init), dateSent.map(String.init)]
-                .compactMap { $0 }
-                .joined(separator: "-")
+        let composite = [resumeId.map(String.init), vacancyId.map(String.init), dateSent.map(String.init)]
+            .compactMap { $0 }
+            .joined(separator: "-")
+        // 🐞 Bug fix: fall back to a UUID instead of an empty string. An empty
+        // identifier breaks Identifiable usage (SwiftUI ForEach, dict keys) and
+        // collides across distinct items.
+        id = decodedId ?? (composite.isEmpty ? UUID().uuidString : composite)
     }
 
     var statusIndicatesResponse: Bool {

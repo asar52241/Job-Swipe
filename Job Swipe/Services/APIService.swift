@@ -464,11 +464,11 @@ final class APIService {
 // MARK: - Shared Decoding
 
 extension JSONDecoder {
-    static var superJob: JSONDecoder {
+    static let superJob: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         return decoder
-    }
+    }()
 }
 
 // MARK: - API Errors
