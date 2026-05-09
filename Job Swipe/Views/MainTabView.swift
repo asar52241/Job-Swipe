@@ -16,11 +16,10 @@ struct MainTabView: View {
     }
 
     private let tabs = [
-        TabItem(tag: 0, icon: "magnifyingglass", label: "Лента"),
-        TabItem(tag: 1, icon: "message",          label: "Сообщ."),
-        TabItem(tag: 2, icon: "tray.full",         label: "Активность"),
-        TabItem(tag: 3, icon: "clock",             label: "История"),
-        TabItem(tag: 4, icon: "person.crop.circle",label: "Профиль"),
+        TabItem(tag: 0, icon: "magnifyingglass",   label: "Поиск"),
+        TabItem(tag: 1, icon: "message",           label: "Чаты"),
+        TabItem(tag: 2, icon: "tray.full",         label: "Отклики"),
+        TabItem(tag: 3, icon: "person.crop.circle",label: "Профиль"),
     ]
 
     var body: some View {
@@ -33,20 +32,21 @@ struct MainTabView: View {
                     .tag(1)
                 ActivityView()
                     .tag(2)
-                HistoryView()
-                    .tag(3)
                 ProfileView()
-                    .tag(4)
+                    .tag(3)
             }
             .toolbar(.hidden, for: .tabBar)
             .safeAreaInset(edge: .bottom) {
-                // Reserve space so content scrolls above the floating tab bar
-                Color.clear.frame(height: 82)
+                // Reserve space so content scrolls above the floating tab bar.
+                // Tab bar = 66pt height + 18pt bottom padding = 84pt; the extra
+                // ~28pt keeps in-content controls (e.g. swipe action buttons)
+                // from crowding the pill.
+                Color.clear.frame(height: 112)
             }
 
             neonTabBar
-                .padding(.horizontal, 18)
-                .padding(.bottom, 22)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 18)
         }
         .ignoresSafeArea(edges: .bottom)
     }
@@ -54,12 +54,16 @@ struct MainTabView: View {
     // MARK: - Floating Pill Tab Bar
 
     private var neonTabBar: some View {
+        // Each tab fills an equal slot so icons are evenly distributed across
+        // the entire pill width — no dead space at the edges.
         HStack(spacing: 0) {
             ForEach(tabs, id: \.tag) { tab in
                 tabButton(tab)
+                    .frame(maxWidth: .infinity)
             }
         }
-        .frame(height: 60)
+        .padding(.horizontal, 6)
+        .frame(height: 66)
         .background(NeonTheme.surface)
         .clipShape(Capsule())
         .overlay(Capsule().stroke(NeonTheme.border, lineWidth: 1))
@@ -70,29 +74,33 @@ struct MainTabView: View {
     private func tabButton(_ tab: TabItem) -> some View {
         let isActive = selectedTab == tab.tag
         Button {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.76)) {
                 selectedTab = tab.tag
             }
         } label: {
-            if isActive {
-                HStack(spacing: 6) {
-                    Image(systemName: tab.icon)
-                        .font(.system(size: 15, weight: .semibold))
-                    Text(tab.label)
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .foregroundColor(NeonTheme.accentText)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(NeonTheme.accent)
-                .clipShape(Capsule())
-            } else {
+            HStack(spacing: isActive ? 6 : 0) {
                 Image(systemName: tab.icon)
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundColor(NeonTheme.muted)
+                    .font(.system(size: 19, weight: isActive ? .semibold : .regular))
+                    .foregroundColor(isActive ? NeonTheme.accentText : NeonTheme.muted)
+
+                if isActive {
+                    Text(tab.label)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(NeonTheme.accentText)
+                        .fixedSize()
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .scale(scale: 0.75, anchor: .leading)),
+                            removal:   .opacity.combined(with: .scale(scale: 0.75, anchor: .leading))
+                        ))
+                }
             }
+            .padding(.horizontal, isActive ? 14 : 8)
+            .padding(.vertical,   isActive ? 9 : 8)
+            .background(Capsule().fill(isActive ? NeonTheme.accent : Color.clear))
+            .animation(.spring(response: 0.38, dampingFraction: 0.76), value: isActive)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity)
         .buttonStyle(.plain)
     }
 }

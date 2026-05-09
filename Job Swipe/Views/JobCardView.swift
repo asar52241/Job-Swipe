@@ -138,7 +138,6 @@ struct JobCardView: View {
             metaTagsRow
             descriptionText
             Spacer(minLength: 0)
-            skillTagsRow
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 20)
@@ -229,28 +228,10 @@ struct JobCardView: View {
 
     private var descriptionText: some View {
         Text(job.description)
-            .font(.system(size: 12.5))
+            .font(.system(size: 15))
             .foregroundColor(NeonTheme.muted)
             .lineSpacing(4)
-            .lineLimit(2)
-    }
-
-    private var skillTagsRow: some View {
-        let skills = job.requirements.prefix(4)
-        return HStack(spacing: 6) {
-            ForEach(Array(skills), id: \.self) { skill in
-                Text("·\(skill)")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(NeonTheme.text)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(.clear)
-                    .clipShape(Capsule())
-                    .overlay(
-                        Capsule().stroke(NeonTheme.border, lineWidth: 1)
-                    )
-            }
-        }
+            .lineLimit(6)
     }
 
     // MARK: - Swipe Indicators

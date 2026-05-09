@@ -7,6 +7,10 @@
 
 import Foundation
 
+extension Notification.Name {
+    static let swipeHistoryDidChange = Notification.Name("swipeHistoryDidChange")
+}
+
 // MARK: - Swipe Record Model
 
 struct SwipeRecord: Codable {

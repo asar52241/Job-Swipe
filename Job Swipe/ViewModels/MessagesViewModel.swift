@@ -45,7 +45,12 @@ class MessagesViewModel: ObservableObject {
 
     // MARK: - Public Methods
 
-    /// Loads all chats from API
+    /// Loads all chats from API.
+    ///
+    /// SuperJob doesn't expose a separate chats/negotiations resource — every
+    /// vacancy the user has applied to is a thread surfaced via
+    /// `/2.0/messages/history/all/`. We reuse the same call ActivityView uses
+    /// and project each application into a `Chat`.
     func loadChats() {
         guard oauthService.isAuthenticated else {
             errorMessage = "Требуется авторизация"
@@ -55,17 +60,40 @@ class MessagesViewModel: ObservableObject {
         isLoading = true
         errorMessage = nil
 
-        // TODO: Implement API call to /negotiations
-        // Future endpoint: SuperJob messages API
-        // Response will contain list of conversations with employers
-
         Task {
-            await MainActor.run {
-                self.isLoading = false
-                // API integration pending - chats will be loaded from SuperJob
-                self.chats = []
+            do {
+                let response = try await apiService.loadApplications(page: 0, perPage: 50)
+                let mapped = Self.chatsFrom(applications: response.items)
+                self.chats = mapped
+                self.errorMessage = nil
+            } catch {
+                print("❌ Error loading chats: \(error)")
+                self.errorMessage = error.localizedDescription
             }
+            self.isLoading = false
         }
+    }
+
+    private static func chatsFrom(applications: [SuperJobApplication]) -> [Chat] {
+        applications.map { item in
+            let vacancyId = item.vacancyId.map(String.init) ?? item.vacancy?.id ?? item.id
+            let lastDate = item.dateSent.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+            let preview = item.body?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lastMessage = (preview?.isEmpty == false ? preview : item.title)
+            let unread = item.hasUpdates ? 1 : 0
+
+            return Chat(
+                id: item.id,
+                vacancyId: vacancyId,
+                vacancyName: item.positionName ?? item.vacancy?.profession ?? "Вакансия",
+                employerName: item.firmName ?? item.vacancy?.firmName ?? "Компания",
+                employerLogoUrl: item.vacancy?.clientLogo,
+                lastMessage: lastMessage,
+                lastMessageDate: lastDate,
+                unreadCount: unread
+            )
+        }
+        .sorted { ($0.lastMessageDate ?? .distantPast) > ($1.lastMessageDate ?? .distantPast) }
     }
 
     /// Loads messages for a specific chat

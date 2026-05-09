@@ -10,12 +10,14 @@ import SwiftUI
 @main
 struct Job_SwipeApp: App {
     @StateObject private var oauthService = OAuthService.shared
+    @StateObject private var themeManager = ThemeManager()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(oauthService)
-                .preferredColorScheme(.dark)
+                .environmentObject(themeManager)
+                .preferredColorScheme(themeManager.colorScheme)
                 .onOpenURL { url in
                     handleURL(url)
                 }
@@ -31,7 +33,6 @@ struct Job_SwipeApp: App {
             return
         }
 
-        // Handle OAuth callback
         if url.host == "oauth" {
             OAuthService.shared.handleCallback(url: url)
             return
