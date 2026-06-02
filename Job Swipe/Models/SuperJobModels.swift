@@ -114,6 +114,27 @@ struct SuperJobTown: Decodable, Equatable, Hashable {
     }
 }
 
+struct SuperJobClient: Decodable, Equatable {
+    let linkLogo: String?
+    let linkLogoSmall: String?
+
+    enum CodingKeys: String, CodingKey {
+        case linkLogo = "link_logo"
+        case linkLogoSmall = "link_logo_small"
+    }
+
+    init(linkLogo: String? = nil, linkLogoSmall: String? = nil) {
+        self.linkLogo = linkLogo
+        self.linkLogoSmall = linkLogoSmall
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        linkLogo = try? container.decodeIfPresent(String.self, forKey: .linkLogo)
+        linkLogoSmall = try? container.decodeIfPresent(String.self, forKey: .linkLogoSmall)
+    }
+}
+
 struct SuperJobVacancy: Decodable, Identifiable, Equatable {
     let id: String
     let profession: String
@@ -128,6 +149,7 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
     let candidat: String?
     let firmActivity: String?
     let clientLogo: String?
+    let client: SuperJobClient?
     let link: String?
     let datePublished: Int?
     let typeOfWork: SuperJobNamedItem?
@@ -138,6 +160,20 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
     let favorite: Bool?
     let isArchive: Bool?
     let isStorage: Bool?
+    let externalUrl: String?
+
+    var logoUrl: String? {
+        if let logo = clientLogo, isLikelyLogoUrl(logo) { return logo }
+        if let nested = client?.linkLogo, isLikelyLogoUrl(nested) { return nested }
+        if let nestedSmall = client?.linkLogoSmall, isLikelyLogoUrl(nestedSmall) { return nestedSmall }
+        return nil
+    }
+
+    private func isLikelyLogoUrl(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "0" else { return false }
+        return trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") || trimmed.hasPrefix("//")
+    }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -153,6 +189,7 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
         case candidat
         case firmActivity = "firm_activity"
         case clientLogo = "client_logo"
+        case client
         case link
         case datePublished = "date_published"
         case typeOfWork = "type_of_work"
@@ -163,6 +200,7 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
         case favorite
         case isArchive = "is_archive"
         case isStorage = "is_storage"
+        case externalUrl = "external_url"
     }
 
     init(
@@ -179,6 +217,7 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
         candidat: String? = nil,
         firmActivity: String? = nil,
         clientLogo: String? = nil,
+        client: SuperJobClient? = nil,
         link: String? = nil,
         datePublished: Int? = nil,
         typeOfWork: SuperJobNamedItem? = nil,
@@ -188,7 +227,8 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
         alreadySentOnVacancy: Bool? = nil,
         favorite: Bool? = nil,
         isArchive: Bool? = nil,
-        isStorage: Bool? = nil
+        isStorage: Bool? = nil,
+        externalUrl: String? = nil
     ) {
         self.id = id
         self.profession = profession
@@ -203,6 +243,7 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
         self.candidat = candidat
         self.firmActivity = firmActivity
         self.clientLogo = clientLogo
+        self.client = client
         self.link = link
         self.datePublished = datePublished
         self.typeOfWork = typeOfWork
@@ -213,6 +254,7 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
         self.favorite = favorite
         self.isArchive = isArchive
         self.isStorage = isStorage
+        self.externalUrl = externalUrl
     }
 
     init(from decoder: Decoder) throws {
@@ -230,6 +272,7 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
         candidat = try? container.decodeIfPresent(String.self, forKey: .candidat)
         firmActivity = try? container.decodeIfPresent(String.self, forKey: .firmActivity)
         clientLogo = try? container.decodeIfPresent(String.self, forKey: .clientLogo)
+        client = try? container.decodeIfPresent(SuperJobClient.self, forKey: .client)
         link = try? container.decodeIfPresent(String.self, forKey: .link)
         datePublished = try container.decodeFlexibleIntIfPresent(forKey: .datePublished)
         typeOfWork = try? container.decodeIfPresent(SuperJobNamedItem.self, forKey: .typeOfWork)
@@ -240,6 +283,8 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
         favorite = try container.decodeFlexibleBoolIfPresent(forKey: .favorite)
         isArchive = try container.decodeFlexibleBoolIfPresent(forKey: .isArchive)
         isStorage = try container.decodeFlexibleBoolIfPresent(forKey: .isStorage)
+        externalUrl = (try? container.decodeIfPresent(String.self, forKey: .externalUrl))
+            .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
     }
 }
 

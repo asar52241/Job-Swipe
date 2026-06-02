@@ -13,6 +13,9 @@ struct SwipeView: View {
     @Namespace private var globalCardNamespace
     @State private var expandedJobId: String?
     @State private var isExpanded: Bool = false
+    @State private var showFilters: Bool = false
+    @State private var externalApplyPrompt: ExternalApplyPrompt?
+    @State private var externalSafariUrl: IdentifiedURL?
 
     var body: some View {
         ZStack {
@@ -57,6 +60,13 @@ struct SwipeView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: $showFilters) {
+            SearchFilterView(filters: jobViewModel.activeFilters) { newFilters in
+                jobViewModel.applyFilters(newFilters)
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.hidden)
+        }
         .overlay(alignment: .top) {
             if isExpanded, let expandedId = expandedJobId, let job = jobViewModel.job(withId: expandedId) {
                 expandedOverlay(job: job)
@@ -69,6 +79,39 @@ struct SwipeView: View {
         }
         .onChange(of: jobViewModel.isAuthenticated) { _, isAuthenticated in
             if isAuthenticated { jobViewModel.ensureJobsLoaded() }
+        }
+        .sheet(item: $externalApplyPrompt) { prompt in
+            ExternalApplySheet(
+                prompt: prompt,
+                onOpen: {
+                    externalSafariUrl = IdentifiedURL(url: prompt.url)
+                    externalApplyPrompt = nil
+                },
+                onCancel: { externalApplyPrompt = nil }
+            )
+            .presentationDetents([.medium])
+        }
+        .fullScreenCover(item: $externalSafariUrl) { item in
+            SafariView(url: item.url)
+                .ignoresSafeArea()
+        }
+    }
+
+    private func applyFromExpanded(_ job: Job) {
+        if job.externalApplyUrl != nil {
+            externalApplyPrompt = ExternalApplyPrompt(job: job, candidateUrl: nil)
+            return
+        }
+        Task {
+            do {
+                _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil)
+            } catch APIError.requiresExternalApplication(let url) {
+                await MainActor.run {
+                    externalApplyPrompt = ExternalApplyPrompt(job: job, candidateUrl: url)
+                }
+            } catch {
+                print("❌ Failed to apply: \(error)")
+            }
         }
     }
 
@@ -95,20 +138,34 @@ struct SwipeView: View {
 
             HStack(spacing: 8) {
                 headerIconButton(systemName: "magnifyingglass")
-                headerIconButton(systemName: "slider.horizontal.3")
+                headerIconButton(systemName: "slider.horizontal.3", badge: jobViewModel.activeFilters.isActive) {
+                    showFilters = true
+                }
             }
         }
     }
 
-    private func headerIconButton(systemName: String) -> some View {
-        Button(action: {}) {
-            Image(systemName: systemName)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundColor(NeonTheme.text)
-                .frame(width: 36, height: 36)
-                .background(NeonTheme.surface)
-                .clipShape(Circle())
-                .overlay(Circle().stroke(NeonTheme.border, lineWidth: 1))
+    private func headerIconButton(
+        systemName: String,
+        badge: Bool = false,
+        action: @escaping () -> Void = {}
+    ) -> some View {
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: systemName)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(NeonTheme.text)
+                    .frame(width: 36, height: 36)
+                    .background(NeonTheme.surface)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(NeonTheme.border, lineWidth: 1))
+                if badge {
+                    Circle()
+                        .fill(NeonTheme.accent)
+                        .frame(width: 9, height: 9)
+                        .offset(x: 2, y: -2)
+                }
+            }
         }
     }
 
@@ -116,9 +173,9 @@ struct SwipeView: View {
 
     private var liveSignalBar: some View {
         HStack(spacing: 0) {
-            // Left lime badge — job count
+            // Left lime badge — vacancies posted within the last 24h
             HStack(spacing: 6) {
-                Text("\(jobViewModel.jobs.count)")
+                Text("\(jobViewModel.newTodayCount)")
                     .font(.system(size: 14, weight: .heavy, design: .monospaced))
                 Text("NEW")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -188,10 +245,7 @@ struct SwipeView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                             swipeDeckViewModel.handleSwipe(.like)
                         }
-                        Task {
-                            do { _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil) }
-                            catch { print("❌ Failed to apply: \(error)") }
-                        }
+                        applyFromExpanded(job)
                     },
                     onFavorite: { swipeDeckViewModel.favoriteCurrentJob() },
                     onClose: { closeExpanded() }

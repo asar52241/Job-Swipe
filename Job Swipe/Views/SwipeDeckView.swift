@@ -31,6 +31,8 @@ struct SwipeDeckView: View {
     @State private var applyToastMessage: String?
     @State private var isApplyToastError: Bool = false
     @State private var submittedJobIds: Set<String> = []
+    @State private var externalApplyPrompt: ExternalApplyPrompt?
+    @State private var externalSafariUrl: IdentifiedURL?
     
     init(
         jobs: [Job],
@@ -130,6 +132,23 @@ struct SwipeDeckView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                 programmaticSwipeTrigger = nil
             }
+        }
+        .sheet(item: $externalApplyPrompt) { prompt in
+            ExternalApplySheet(
+                prompt: prompt,
+                onOpen: {
+                    externalSafariUrl = IdentifiedURL(url: prompt.url)
+                    externalApplyPrompt = nil
+                },
+                onCancel: {
+                    externalApplyPrompt = nil
+                }
+            )
+            .presentationDetents([.medium])
+        }
+        .fullScreenCover(item: $externalSafariUrl) { item in
+            SafariView(url: item.url)
+                .ignoresSafeArea()
         }
         .fullScreenCover(item: $selectedJob) { job in
             // 🐞 Bug fix: Using item-based presentation prevents race condition
@@ -268,12 +287,36 @@ struct SwipeDeckView: View {
         }
         submittedJobIds.insert(job.id)
 
+        // Proactive check: vacancy already has a known external URL — skip the API entirely.
+        // SuperJob sometimes accepts /send_cv_on_vacancy/ for questionnaire-required vacancies,
+        // so we must not rely solely on the API rejecting the request.
+        if job.externalApplyUrl != nil {
+            if let prompt = ExternalApplyPrompt(job: job, candidateUrl: nil) {
+                externalApplyPrompt = prompt
+            } else {
+                submittedJobIds.remove(job.id)
+                showApplyToast("Эта вакансия требует анкеты на сайте работодателя", isError: true)
+            }
+            print("ℹ️ Proactive external application for \(job.id), url=\(job.externalApplyUrl ?? "nil")")
+            return
+        }
+
         Task {
             do {
                 _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil)
                 await MainActor.run {
                     showApplyToast("Отклик отправлен", isError: false)
                 }
+            } catch APIError.requiresExternalApplication(let url) {
+                await MainActor.run {
+                    if let prompt = ExternalApplyPrompt(job: job, candidateUrl: url) {
+                        externalApplyPrompt = prompt
+                    } else {
+                        submittedJobIds.remove(job.id)
+                        showApplyToast("Эта вакансия требует анкеты на сайте работодателя", isError: true)
+                    }
+                }
+                print("ℹ️ External application required for \(job.id), url=\(url ?? "nil")")
             } catch {
                 await MainActor.run {
                     submittedJobIds.remove(job.id)
@@ -412,7 +455,7 @@ private struct EmptyDeckView: View {
             return "Ищем еще вакансии"
         }
 
-        return canLoadMore ? "Новых вакансий пока нет" : "Вы просмотрели все вакансии"
+        return canLoadMore ? "Новых вакансий пока нет" : "На сегодня всё"
     }
 
     private var message: String {
@@ -422,7 +465,7 @@ private struct EmptyDeckView: View {
 
         return canLoadMore
             ? "Все вакансии из текущей выдачи уже просмотрены."
-            : "В доступной выдаче больше нет новых карточек."
+            : "Мы расширили поиск до смежных вакансий и просмотрели всё, что есть в SuperJob по вашим параметрам. Загляните позже — появятся свежие."
     }
 }
 

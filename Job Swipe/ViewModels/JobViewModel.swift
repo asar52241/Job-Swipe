@@ -17,13 +17,73 @@ class JobViewModel: ObservableObject {
     @Published var currentPage: Int = 0
     @Published var hasMoreJobs: Bool = true
     @Published var searchText: String = ""
-    
+    @Published var activeFilters: SearchFilters = SearchFilters()
+    @Published private(set) var currentLevel: CascadeLevel = .personalized
+
     private let apiService: APIService
     private let oauthService: OAuthService
     private let dataAdapter = JobDataAdapter.shared
     private var cancellables = Set<AnyCancellable>()
     private let jobsPerPage = 20
     private var hasAttemptedInitialLoad = false // 🐞 Track if we've tried loading once
+    private var loadTask: Task<Void, Never>?
+    private var loadGeneration: Int = 0
+
+    /// Cascade levels for the "infinite" feed. When the current level is exhausted,
+    /// the view model falls through to the next applicable level instead of going empty.
+    enum CascadeLevel: Int, CaseIterable {
+        case personalized = 0   // id_resume + town  (SuperJob recommendations)
+        case keywordTown = 1    // keyword (resume title) + town
+        case keyword = 2        // keyword only, country-wide
+        case townOnly = 3       // town only, no keyword
+
+        var description: String {
+            switch self {
+            case .personalized: return "персональная подборка"
+            case .keywordTown:  return "смежные в городе"
+            case .keyword:      return "смежные везде"
+            case .townOnly:     return "все в городе"
+            }
+        }
+
+        func isApplicable(resumeId: String?, keyword: String?) -> Bool {
+            switch self {
+            case .personalized: return resumeId?.isEmpty == false
+            case .keywordTown, .keyword: return keyword?.isEmpty == false
+            case .townOnly: return true
+            }
+        }
+
+        func params(resumeId: String?, keyword: String?) -> (resumeId: String?, keyword: String?, townId: String?) {
+            switch self {
+            case .personalized:
+                return (resumeId, nil, SuperJobConfig.defaultTownId)
+            case .keywordTown:
+                return (nil, keyword, SuperJobConfig.defaultTownId)
+            case .keyword:
+                return (nil, keyword, nil)
+            case .townOnly:
+                return (nil, nil, SuperJobConfig.defaultTownId)
+            }
+        }
+
+        func nextApplicable(resumeId: String?, keyword: String?) -> CascadeLevel? {
+            var raw = self.rawValue + 1
+            while let candidate = CascadeLevel(rawValue: raw) {
+                if candidate.isApplicable(resumeId: resumeId, keyword: keyword) {
+                    return candidate
+                }
+                raw += 1
+            }
+            return nil
+        }
+
+        static func firstApplicable(resumeId: String?, keyword: String?) -> CascadeLevel {
+            CascadeLevel.allCases.first {
+                $0.isApplicable(resumeId: resumeId, keyword: keyword)
+            } ?? .townOnly
+        }
+    }
     
     init(apiService: APIService = APIService.shared, oauthService: OAuthService = OAuthService.shared) {
         self.apiService = apiService
@@ -77,13 +137,17 @@ class JobViewModel: ObservableObject {
         currentPage = 0
         hasMoreJobs = true
         jobs.removeAll()
+        currentLevel = CascadeLevel.firstApplicable(
+            resumeId: storedResumeId(),
+            keyword: storedKeyword()
+        )
         hasAttemptedInitialLoad = true // 🐞 Mark that we've attempted loading
-        
+
         guard isAuthenticated else {
             errorMessage = "Для просмотра вакансий необходимо войти в аккаунт SuperJob"
             return
         }
-        
+
         loadJobsFromAPI(page: 0, isLoadMore: false)
     }
     
@@ -120,6 +184,12 @@ class JobViewModel: ObservableObject {
         loadJobsFromAPI(page: 0, isLoadMore: false)
     }
     
+    /// Applies new search filters and reloads from scratch
+    func applyFilters(_ filters: SearchFilters) {
+        activeFilters = filters
+        loadInitialJobs()
+    }
+
     /// Refreshes the job list
     func refreshJobs() {
         loadInitialJobs()
@@ -173,6 +243,27 @@ class JobViewModel: ObservableObject {
     var hasJobs: Bool {
         !jobs.isEmpty
     }
+
+    /// Number of currently-loaded vacancies posted within the last 24 hours
+    /// that the user has not yet swiped past. Drives the "NEW today" header badge.
+    var newTodayCount: Int {
+        let cutoff = Date().addingTimeInterval(-24 * 60 * 60)
+        let dismissedIds = DataPersistence.shared.getDismissedJobIds()
+        return jobs.reduce(0) { count, job in
+            guard !dismissedIds.contains(job.id),
+                  let dateString = job.postedDate,
+                  let date = JobViewModel.iso8601Parser.date(from: dateString),
+                  date >= cutoff
+            else { return count }
+            return count + 1
+        }
+    }
+
+    private static let iso8601Parser: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
     
     /// Gets a job by ID
     func job(withId id: String) -> Job? {
@@ -186,78 +277,111 @@ class JobViewModel: ObservableObject {
     }
     
     // MARK: - Private Methods
-    
+
+    private func storedResumeId() -> String? {
+        let value = UserDefaults.standard.string(forKey: "selectedResumeId") ?? ""
+        return value.isEmpty ? nil : value
+    }
+
+    private func storedKeyword() -> String? {
+        if !searchText.isEmpty { return searchText }
+        let title = UserDefaults.standard.string(forKey: "selectedResumeTitle") ?? ""
+        return title.isEmpty ? nil : title
+    }
+
     private func loadJobsFromAPI(page: Int, isLoadMore: Bool) {
-        guard !isLoading else { return }
-        
+        // Cancel any in-flight request — prevents stale responses overwriting filtered results
+        loadTask?.cancel()
+        loadGeneration += 1
+        let generation = loadGeneration
+
         isLoading = true
         errorMessage = nil
-        
-        Task {
+
+        // Don't use id_resume (personalized recommendations mode) when filters are active —
+        // SuperJob API in recommendations mode ignores type_of_work, payment_from, etc.
+        let resumeId = activeFilters.isActive ? nil : storedResumeId()
+
+        // Use filter keyword for cascade level selection when set
+        let cascadeKeyword = activeFilters.keyword.isEmpty ? storedKeyword() : activeFilters.keyword
+        let level = isLoadMore ? currentLevel : CascadeLevel.firstApplicable(resumeId: resumeId, keyword: cascadeKeyword)
+        let params = level.params(resumeId: resumeId, keyword: cascadeKeyword)
+
+        // Snapshot filters at Task creation — captures intent at call time
+        let filtersSnapshot = activeFilters
+
+        loadTask = Task {
             do {
-                let searchQuery = searchText.isEmpty ? nil : searchText
-                // If user has selected resume, prefer resume-based recommendations
-                if let resumeId = UserDefaults.standard.string(forKey: "selectedResumeId"), !resumeId.isEmpty {
-                    let response = try await apiService.loadJobsForResume(
-                        resumeId: resumeId,
-                        page: page,
-                        perPage: jobsPerPage
-                    )
-                    let convertedJobs = dataAdapter.convertJobSearchResponse(response)
-                    
-                    await MainActor.run {
-                        if isLoadMore {
-                            self.jobs.append(contentsOf: convertedJobs)
-                        } else {
-                            self.jobs = convertedJobs
-                        }
-                        self.currentPage = page
-                        self.hasMoreJobs = response.page < response.pages - 1
-                        self.isLoading = false
-                        print("✅ Loaded \(convertedJobs.count) resume-based jobs (page \(page))")
+                let response = try await apiService.searchVacancies(
+                    page: page,
+                    perPage: jobsPerPage,
+                    resumeId: params.resumeId,
+                    keyword: params.keyword,
+                    townId: params.townId,
+                    filters: filtersSnapshot
+                )
+                let convertedJobs = dataAdapter.convertJobSearchResponse(response)
+
+                await MainActor.run {
+                    // Discard results from superseded requests
+                    guard self.loadGeneration == generation else { return }
+
+                    if isLoadMore {
+                        self.jobs.append(contentsOf: convertedJobs)
+                    } else {
+                        self.jobs = convertedJobs
                     }
-                } else {
-                    let response = try await apiService.loadJobs(
-                        page: page,
-                        perPage: jobsPerPage,
-                        searchText: searchQuery
-                    )
-                    let convertedJobs = dataAdapter.convertJobSearchResponse(response)
-                    
-                    await MainActor.run {
-                        if isLoadMore {
-                            self.jobs.append(contentsOf: convertedJobs)
+                    self.currentPage = page
+                    self.currentLevel = level
+                    self.isLoading = false
+
+                    let isLastPageOfLevel = response.page >= response.pages - 1
+                    if isLastPageOfLevel {
+                        if let next = level.nextApplicable(resumeId: resumeId, keyword: cascadeKeyword) {
+                            self.currentLevel = next
+                            self.currentPage = -1
+                            self.hasMoreJobs = true
+                            print("⤵️ Cascade: \(level.description) исчерпан, переходим на «\(next.description)»")
                         } else {
-                            self.jobs = convertedJobs
+                            self.hasMoreJobs = false
+                            print("✅ Cascade: все уровни исчерпаны")
                         }
-                        self.currentPage = page
-                        self.hasMoreJobs = response.page < response.pages - 1
-                        self.isLoading = false
-                        print("✅ Loaded \(convertedJobs.count) jobs from SuperJob API (page \(page))")
+                    } else {
+                        self.hasMoreJobs = true
                     }
+
+                    print("✅ Loaded \(convertedJobs.count) jobs · уровень «\(level.description)» · page \(page)")
                 }
-                
+
+            } catch is CancellationError {
+                // Cancelled by a newer request — don't touch state
+                return
+
             } catch APIError.authenticationRequired {
                 await MainActor.run {
+                    guard self.loadGeneration == generation else { return }
                     self.errorMessage = "Требуется авторизация для загрузки вакансий"
                     self.isLoading = false
                 }
-                
+
             } catch APIError.authenticationFailed {
                 await MainActor.run {
+                    guard self.loadGeneration == generation else { return }
                     self.errorMessage = "Ошибка авторизации. Пожалуйста, войдите заново"
                     self.isLoading = false
                     self.logout()
                 }
-                
+
             } catch APIError.rateLimitExceeded {
                 await MainActor.run {
+                    guard self.loadGeneration == generation else { return }
                     self.errorMessage = "Превышен лимит запросов. Попробуйте позже"
                     self.isLoading = false
                 }
-                
+
             } catch {
                 await MainActor.run {
+                    guard self.loadGeneration == generation else { return }
                     self.errorMessage = error.localizedDescription
                     self.isLoading = false
                     print("❌ Failed to load jobs from API: \(error)")

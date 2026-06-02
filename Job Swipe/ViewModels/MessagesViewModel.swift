@@ -63,8 +63,8 @@ class MessagesViewModel: ObservableObject {
         Task {
             do {
                 let response = try await apiService.loadApplications(page: 0, perPage: 50)
-                let mapped = Self.chatsFrom(applications: response.items)
-                self.chats = mapped
+                self.chats = Self.chatsFrom(applications: response.items)
+                self.messages = Self.initialMessagesFrom(applications: response.items)
                 self.errorMessage = nil
             } catch {
                 print("❌ Error loading chats: \(error)")
@@ -72,6 +72,28 @@ class MessagesViewModel: ObservableObject {
             }
             self.isLoading = false
         }
+    }
+
+    private static func initialMessagesFrom(applications: [SuperJobApplication]) -> [String: [Message]] {
+        var result: [String: [Message]] = [:]
+        for item in applications {
+            let chatId = item.id
+            var msgs: [Message] = []
+            if let body = item.body?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
+                let date = item.dateSent.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date()
+                msgs.append(Message(
+                    id: chatId + "-cover",
+                    chatId: chatId,
+                    text: body,
+                    authorId: "current_user",
+                    authorType: .applicant,
+                    createdAt: date,
+                    state: .sent
+                ))
+            }
+            result[chatId] = msgs
+        }
+        return result
     }
 
     private static func chatsFrom(applications: [SuperJobApplication]) -> [Chat] {
@@ -87,7 +109,7 @@ class MessagesViewModel: ObservableObject {
                 vacancyId: vacancyId,
                 vacancyName: item.positionName ?? item.vacancy?.profession ?? "Вакансия",
                 employerName: item.firmName ?? item.vacancy?.firmName ?? "Компания",
-                employerLogoUrl: item.vacancy?.clientLogo,
+                employerLogoUrl: item.vacancy?.logoUrl,
                 lastMessage: lastMessage,
                 lastMessageDate: lastDate,
                 unreadCount: unread
@@ -108,20 +130,8 @@ class MessagesViewModel: ObservableObject {
             return
         }
 
-        isLoading = true
-        errorMessage = nil
-
-        // TODO: Implement API call to /negotiations/{id}/messages
-        // Future endpoint: SuperJob message thread API
-        // Response will contain messages for this specific conversation
-
-        Task {
-            await MainActor.run {
-                self.isLoading = false
-                // API integration pending - messages will be loaded from SuperJob
-                self.messages[chatId] = []
-            }
-        }
+        // Messages are pre-populated from the cover letter in loadChats().
+        // Nothing more to load until a dedicated thread API is available.
     }
 
     /// Sends a message in a chat

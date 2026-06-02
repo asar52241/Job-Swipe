@@ -41,6 +41,10 @@ Carthage/Checkouts/
 # Claude
 .claude/
 
+# Graphify
+graphify-out/
+.graphify_*.json
+
 # Fastlane
 fastlane/report.xml
 fastlane/Preview.html

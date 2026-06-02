@@ -27,6 +27,10 @@ final class JobDataAdapter {
             ? extractSectionListItems(from: vacancy.candidat, section: .responsibilities, fallbackToWholeText: false)
             : responsibilitiesFromWork
         let description = buildDescription(for: vacancy)
+        let companyDescription = buildCompanyDescription(for: vacancy)
+
+        // 🔍 DEBUG logo
+        print("🖼️ LOGO id=\(vacancy.id) firm=\(vacancy.firmName ?? "-") client_logo=\(vacancy.clientLogo ?? "nil") client.link_logo=\(vacancy.client?.linkLogo ?? "nil") → resolved=\(vacancy.logoUrl ?? "nil")")
 
         return Job(
             id: vacancy.id,
@@ -35,10 +39,10 @@ final class JobDataAdapter {
             location: vacancy.town?.title ?? "Город не указан",
             salary: formatSalary(vacancy),
             description: description,
-            companyDescription: cleanText(vacancy.firmActivity) ?? "Информация о компании недоступна",
+            companyDescription: companyDescription,
             requirements: requirements,
             responsibilities: responsibilities,
-            companyLogo: vacancy.clientLogo,
+            companyLogo: vacancy.logoUrl,
             employmentType: vacancy.typeOfWork?.title,
             experience: vacancy.experience?.title,
             postedDate: isoString(fromUnixTime: vacancy.datePublished),
@@ -46,7 +50,9 @@ final class JobDataAdapter {
             workFormat: vacancy.placeOfWork?.title,
             workScheduleByDays: nil,
             metro: vacancy.metro?.first?.title,
-            trusted: nil
+            trusted: nil,
+            externalApplyUrl: vacancy.externalUrl,
+            superJobUrl: vacancy.link
         )
     }
 
@@ -94,15 +100,50 @@ final class JobDataAdapter {
     private func buildDescription(for vacancy: SuperJobVacancy) -> String {
         var parts: [String] = []
 
-        if let work = cleanText(vacancy.work), !work.isEmpty {
-            parts.append("Обязанности:\n\(work)")
+        if let workOverview = extractOverviewText(
+            from: vacancy.work,
+            firmName: vacancy.firmName,
+            profession: vacancy.profession
+        ) {
+            appendUnique(workOverview, to: &parts)
         }
 
-        if let candidat = cleanText(vacancy.candidat), !candidat.isEmpty {
-            parts.append("Требования:\n\(candidat)")
+        if let candidatOverview = extractOverviewText(
+            from: vacancy.candidat,
+            firmName: vacancy.firmName,
+            profession: vacancy.profession
+        ) {
+            appendUnique(candidatOverview, to: &parts)
         }
 
-        return parts.isEmpty ? "Описание не указано" : parts.joined(separator: "\n\n")
+        if parts.isEmpty,
+           let work = cleanText(vacancy.work),
+           !work.isEmpty,
+           !containsVacancySectionHeadings(vacancy.work) {
+            appendUnique(work, to: &parts)
+        }
+
+        return parts.joined(separator: "\n\n")
+    }
+
+    private func buildCompanyDescription(for vacancy: SuperJobVacancy) -> String {
+        var parts: [String] = []
+
+        if let intro = extractIntroText(from: vacancy.candidat),
+           isLikelyCompanyIntro(intro, firmName: vacancy.firmName),
+           !isLikelyRoleIntro(intro, profession: vacancy.profession) {
+            appendUnique(intro, to: &parts)
+        }
+
+        if let companySection = extractSectionText(from: vacancy.candidat, section: .company) {
+            appendUnique(companySection, to: &parts)
+        }
+
+        if let firmActivity = cleanText(vacancy.firmActivity), !firmActivity.isEmpty {
+            appendUnique(firmActivity, to: &parts)
+        }
+
+        return parts.isEmpty ? "Информация о компании недоступна" : parts.joined(separator: "\n\n")
     }
 
     private func extractListItems(from text: String?) -> [String] {
@@ -113,6 +154,8 @@ final class JobDataAdapter {
         let htmlItems = extractHTMLListItems(from: rawText)
         if !htmlItems.isEmpty {
             return htmlItems
+                .map(cleanListItem)
+                .filter { !$0.isEmpty }
         }
 
         guard let text = cleanText(rawText), !text.isEmpty else {
@@ -123,7 +166,7 @@ final class JobDataAdapter {
         for marker in bulletMarkers where text.contains(marker) {
             return text
                 .components(separatedBy: marker)
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .map(cleanListItem)
                 .filter { !$0.isEmpty }
         }
 
@@ -134,9 +177,26 @@ final class JobDataAdapter {
 
         if lines.count > 1 {
             return lines
+                .map(cleanListItem)
+                .filter { !$0.isEmpty }
         }
 
-        return [text]
+        return [cleanListItem(text)].filter { !$0.isEmpty }
+    }
+
+    private func cleanListItem(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let regex = try? NSRegularExpression(
+            pattern: "^(?:[•●○■□▪▫·*\\-–—]+|[oO])\\s+",
+            options: []
+        ) else {
+            return trimmed
+        }
+
+        let range = NSRange(location: 0, length: trimmed.utf16.count)
+        return regex
+            .stringByReplacingMatches(in: trimmed, options: [], range: range, withTemplate: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func extractSectionListItems(
@@ -192,6 +252,107 @@ final class JobDataAdapter {
         return sectionText.isEmpty ? nil : sectionText
     }
 
+    private func extractOverviewText(from rawText: String?, firmName: String?, profession: String?) -> String? {
+        var parts: [String] = []
+
+        if let intro = extractIntroText(from: rawText),
+           isLikelyRoleIntro(intro, profession: profession) || !isLikelyCompanyIntro(intro, firmName: firmName) {
+            appendUnique(intro, to: &parts)
+        }
+
+        if let overviewSection = extractSectionText(from: rawText, section: .overview) {
+            appendUnique(overviewSection, to: &parts)
+        }
+
+        let overview = parts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return overview.isEmpty ? nil : overview
+    }
+
+    private func extractIntroText(from rawText: String?) -> String? {
+        guard let text = cleanText(rawText), !text.isEmpty else {
+            return nil
+        }
+
+        guard let firstHeading = headingMatches(in: text, headings: VacancyTextSection.allHeadings).first else {
+            return text
+        }
+
+        guard firstHeading.range.location > 0,
+              let range = Range(NSRange(location: 0, length: firstHeading.range.location), in: text) else {
+            return nil
+        }
+
+        let intro = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return intro.isEmpty ? nil : intro
+    }
+
+    private func isLikelyCompanyIntro(_ text: String, firmName: String?) -> Bool {
+        let normalizedText = normalizeComparableText(text)
+
+        if let firmName, !firmName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let normalizedFirmName = normalizeComparableText(firmName)
+            if normalizedText.contains(normalizedFirmName) {
+                return true
+            }
+        }
+
+        let companyMarkers = [
+            "компания",
+            "группа",
+            "холдинг",
+            "работодатель",
+            "бренд",
+            "мы ведущий",
+            "мы российский",
+            "мы международный",
+            "мы федеральный"
+        ]
+
+        return companyMarkers.contains { normalizedText.contains($0) }
+    }
+
+    private func isLikelyRoleIntro(_ text: String, profession: String?) -> Bool {
+        let normalizedText = normalizeComparableText(text)
+        let roleMarkers = [
+            "приглашает",
+            "присоединиться",
+            "в роли",
+            "на роль",
+            "на позицию",
+            "вакансия",
+            "ищем"
+        ]
+
+        if roleMarkers.contains(where: { normalizedText.contains($0) }) {
+            return true
+        }
+
+        if let profession, !profession.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let normalizedProfession = normalizeComparableText(profession)
+            return normalizedText.contains(normalizedProfession)
+        }
+
+        return false
+    }
+
+    private func appendUnique(_ value: String, to parts: inout [String]) {
+        let normalizedValue = normalizeComparableText(value)
+        guard !normalizedValue.isEmpty else {
+            return
+        }
+
+        if parts.contains(where: { existing in
+            let normalizedExisting = normalizeComparableText(existing)
+            return normalizedExisting == normalizedValue ||
+                normalizedExisting.contains(normalizedValue) ||
+                normalizedValue.contains(normalizedExisting)
+        }) {
+            return
+        }
+
+        parts.append(value)
+    }
+
     private func containsVacancySectionHeadings(_ rawText: String?) -> Bool {
         guard let text = cleanText(rawText) else {
             return false
@@ -212,7 +373,7 @@ final class JobDataAdapter {
 
         guard !alternatives.isEmpty,
               let regex = try? NSRegularExpression(
-                pattern: "(?:^|\\n)\\s*(?:[•*\\-–—]\\s*)?(?:\(alternatives))(?:\\s*[:：]|\\s*(?=\\n|$))",
+                pattern: "(?:^|\\n)\\s*(?:[•*\\-–—]\\s*)?(?:\(alternatives))(?:\\s+[^\\n:]{0,40})?(?:\\s*[:：]|\\s*(?=\\n|$))",
                 options: [.caseInsensitive]
               ) else {
             return []
@@ -232,7 +393,10 @@ final class JobDataAdapter {
         }
 
         let matchedHeading = normalizeHeading(String(text[range]))
-        return section.headings.contains { normalizeHeading($0) == matchedHeading }
+        return section.headings.contains { knownHeading in
+            let normalized = normalizeHeading(knownHeading)
+            return matchedHeading == normalized || matchedHeading.hasPrefix(normalized + " ")
+        }
     }
 
     private func normalizeHeading(_ heading: String) -> String {
@@ -249,6 +413,15 @@ final class JobDataAdapter {
         }
 
         return collapseWhitespace(in: withoutMarkers).lowercased()
+    }
+
+    private func normalizeComparableText(_ text: String) -> String {
+        collapseWhitespace(
+            in: text
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        .lowercased()
     }
 
     private func extractHTMLListItems(from text: String) -> [String] {
@@ -357,11 +530,31 @@ final class JobDataAdapter {
 }
 
 private enum VacancyTextSection {
+    case overview
+    case company
     case requirements
     case responsibilities
 
     var headings: [String] {
         switch self {
+        case .overview:
+            return [
+                "Описание вакансии",
+                "О вакансии",
+                "О роли",
+                "О позиции",
+                "О проекте",
+                "О продукте",
+                "Роль",
+                "Позиция"
+            ]
+        case .company:
+            return [
+                "О компании",
+                "О работодателе",
+                "О бренде",
+                "О нас"
+            ]
         case .requirements:
             return [
                 "Базовые требования",
@@ -374,10 +567,24 @@ private enum VacancyTextSection {
                 "Квалификационные требования",
                 "Пожелания к кандидату",
                 "Профессиональные требования",
+                "Ключевые навыки",
+                "Профессиональные навыки",
                 "Необходимые навыки",
+                "Навыки",
+                "Опыт работы",
+                "Релевантный опыт",
+                "Опыт",
+                "Наши ожидания от кандидата",
                 "Наши ожидания",
                 "Что мы ожидаем",
                 "Что мы ищем",
+                "Что для этого понадобится",
+                "Что для этого нужно",
+                "Что потребуется",
+                "Что понадобится",
+                "Для нас ценно",
+                "Нам ценно",
+                "Для нас важно",
                 "Квалификация",
                 "Кого мы ищем",
                 "Нам важно",
@@ -389,6 +596,7 @@ private enum VacancyTextSection {
                 "Основные обязанности",
                 "Функциональные обязанности",
                 "Ваши задачи",
+                "Предстоящие задачи",
                 "Что предстоит делать",
                 "Чем предстоит заниматься",
                 "Чем нужно заниматься",
@@ -399,17 +607,17 @@ private enum VacancyTextSection {
     }
 
     static var allHeadings: [String] {
+        VacancyTextSection.company.headings +
+        VacancyTextSection.overview.headings +
+        VacancyTextSection.requirements.headings +
+        VacancyTextSection.responsibilities.headings +
         [
-            "О компании",
-            "О работодателе",
-            "О бренде",
-            "О нас",
-            "О роли",
-            "О позиции",
-            "Роль",
-            "Позиция",
+            "Будет преимуществом",
+            "Будет плюсом",
             "Мы предлагаем",
             "Что мы предлагаем",
+            "Что мы предлагаем для комфортной работы",
+            "Когда вы с нами",
             "Условия работы",
             "Условия",
             "Преимущества",
@@ -418,7 +626,9 @@ private enum VacancyTextSection {
             "Типичный день",
             "Мероприятия",
             "Возможности",
-            "Что вас ждет"
-        ] + VacancyTextSection.requirements.headings + VacancyTextSection.responsibilities.headings
+            "Что вас ждет",
+            "Наши ценности",
+            "Ценности"
+        ]
     }
 }

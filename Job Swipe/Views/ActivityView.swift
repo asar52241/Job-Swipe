@@ -500,7 +500,7 @@ class ActivityViewModel: ObservableObject {
                 status: ApplicationStatus.fromSuperJob(status: item.status, statusText: item.statusText, hasResponse: hasResponse),
                 jobId: vacancyId,
                 url: vacancy?.link,
-                companyLogoUrl: vacancy?.clientLogo,
+                companyLogoUrl: vacancy?.logoUrl,
                 salary: vacancy.flatMap { formatSalary($0) },
                 location: vacancy?.town?.title,
                 hasResponse: hasResponse

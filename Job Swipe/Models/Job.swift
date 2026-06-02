@@ -35,7 +35,15 @@ struct Job: Codable, Identifiable, Equatable {
     // Verification status
     let trusted: Bool?              // Show verified badge if true
 
-    init(id: String, title: String, company: String, location: String, salary: String, description: String, companyDescription: String, requirements: [String], responsibilities: [String], companyLogo: String? = nil, employmentType: String? = nil, experience: String? = nil, postedDate: String? = nil, schedule: String? = nil, workFormat: String? = nil, workScheduleByDays: String? = nil, metro: String? = nil, trusted: Bool? = nil) {
+    // External application: vacancy accepts responses only via a third-party form
+    // (e.g. ClearCompany, Workday). When non-nil, opening it in Safari is the
+    // only way to apply — the standard /send_cv_on_vacancy/ endpoint will be rejected.
+    let externalApplyUrl: String?
+    // SuperJob vacancy page URL — used as fallback when externalApplyUrl is unknown
+    // but the API rejected the response with an "external questionnaire" reason.
+    let superJobUrl: String?
+
+    init(id: String, title: String, company: String, location: String, salary: String, description: String, companyDescription: String, requirements: [String], responsibilities: [String], companyLogo: String? = nil, employmentType: String? = nil, experience: String? = nil, postedDate: String? = nil, schedule: String? = nil, workFormat: String? = nil, workScheduleByDays: String? = nil, metro: String? = nil, trusted: Bool? = nil, externalApplyUrl: String? = nil, superJobUrl: String? = nil) {
         self.id = id
         self.title = title
         self.company = company
@@ -54,5 +62,7 @@ struct Job: Codable, Identifiable, Equatable {
         self.workScheduleByDays = workScheduleByDays
         self.metro = metro
         self.trusted = trusted
+        self.externalApplyUrl = externalApplyUrl
+        self.superJobUrl = superJobUrl
     }
 } 

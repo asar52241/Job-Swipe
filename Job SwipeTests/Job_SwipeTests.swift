@@ -132,6 +132,129 @@ struct Job_SwipeTests {
         #expect(!job.requirements.joined(separator: " ").contains("Типичный день"))
     }
 
+    @Test("Job adapter splits combined SuperJob candidat text")
+    func jobAdapterSplitsCombinedSuperJobCandidatText() throws {
+        let combinedText = """
+        Группа «Самолет» — ведущий российский застройщик и работодатель в строительной отрасли, основанный в 2012 году.
+        Чем предстоит заниматься:
+        • Исследование рынка недвижимости
+        • Анализ данных и способность самостоятельно выявить тренды
+        Что для этого понадобится:
+        • Опыт работы в девелоперской компании более 3 лет
+        • Опыт управления командой
+        Что мы предлагаем для комфортной работы:
+        • Оформление по ТК РФ
+        Наши ценности:
+        • Команда и клиент
+        """
+
+        let vacancy = SuperJobVacancy(
+            id: "combined-superjob",
+            profession: "Ведущий маркетолог-аналитик",
+            firmName: "Самолет",
+            candidat: combinedText,
+            firmActivity: "Строительство и недвижимость."
+        )
+
+        let job = JobDataAdapter.shared.convertSuperJobVacancy(vacancy)
+
+        #expect(job.description.isEmpty)
+        #expect(job.responsibilities == [
+            "Исследование рынка недвижимости",
+            "Анализ данных и способность самостоятельно выявить тренды"
+        ])
+        #expect(job.requirements == [
+            "Опыт работы в девелоперской компании более 3 лет",
+            "Опыт управления командой"
+        ])
+        #expect(job.companyDescription.contains("Группа «Самолет»"))
+        #expect(job.companyDescription.contains("Строительство и недвижимость."))
+        #expect(!job.description.contains("Чем предстоит заниматься"))
+        #expect(!job.description.contains("Что для этого понадобится"))
+        #expect(!job.responsibilities.joined(separator: " ").contains("Опыт работы"))
+        #expect(!job.requirements.joined(separator: " ").contains("Оформление по ТК РФ"))
+    }
+
+    @Test("Job adapter treats skills and experience headings as requirements")
+    func jobAdapterTreatsSkillsAndExperienceHeadingsAsRequirements() throws {
+        let combinedText = """
+        Навыки
+        · Экспертиза в области управленческого и бухгалтерского учета:
+        o Понимание основных областей РСБУ
+        · Экспертиза в технической части:
+        o Понимание архитектуры платформы 1С
+        Опыт
+        Опыт руководства в успешном проекте миграции учета на платформу 1С.
+        Практический опыт постановки учета одного из ключевых блоков в 1С.
+
+        Условия:
+        Офис рядом с м. Бауманская. Рабочий график: пятидневная рабочая неделя.
+        """
+
+        let vacancy = SuperJobVacancy(
+            id: "skills-experience",
+            profession: "Бизнес-аналитик",
+            firmName: "Новая перевозочная компания",
+            candidat: combinedText
+        )
+
+        let job = JobDataAdapter.shared.convertSuperJobVacancy(vacancy)
+
+        #expect(job.description.isEmpty)
+        #expect(job.requirements == [
+            "Экспертиза в области управленческого и бухгалтерского учета:",
+            "Понимание основных областей РСБУ",
+            "Экспертиза в технической части:",
+            "Понимание архитектуры платформы 1С",
+            "Опыт руководства в успешном проекте миграции учета на платформу 1С.",
+            "Практический опыт постановки учета одного из ключевых блоков в 1С."
+        ])
+        #expect(!job.requirements.joined(separator: " ").contains("Условия"))
+        #expect(!job.requirements.joined(separator: " ").contains("Бауманская"))
+    }
+
+    @Test("Job adapter keeps role intro in description")
+    func jobAdapterKeepsRoleIntroInDescription() throws {
+        let combinedText = """
+        Команда М.Видео-Эльдорадо приглашает Вас присоединиться к нам в роли Категорийного менеджера по категории "Мебель".
+
+        КОГДА ВЫ С НАМИ:
+        • Для Вас открыта возможность работать в стабильной компании.
+        • Ваш график 5/2 с 10:00 до 19:00.
+
+        ПРЕДСТОЯЩИЕ ЗАДАЧИ:
+        • Формировать и реализовывать стратегии товарной категории.
+        • Проводить аналитику для определения оптимальных ценовых стратегий.
+
+        ДЛЯ НАС ЦЕННО:
+        • Релевантный опыт работы от 3-х лет.
+        • Уверенное владение MS Excel и MS Power Point.
+        """
+
+        let vacancy = SuperJobVacancy(
+            id: "role-intro",
+            profession: "Категорийный менеджер",
+            firmName: "М.Видео-Эльдорадо",
+            candidat: combinedText,
+            firmActivity: "Группа «М. Видео-Эльдорадо» — лидер среди розничных сетей."
+        )
+
+        let job = JobDataAdapter.shared.convertSuperJobVacancy(vacancy)
+
+        #expect(job.description == "Команда М.Видео-Эльдорадо приглашает Вас присоединиться к нам в роли Категорийного менеджера по категории \"Мебель\".")
+        #expect(job.responsibilities == [
+            "Формировать и реализовывать стратегии товарной категории.",
+            "Проводить аналитику для определения оптимальных ценовых стратегий."
+        ])
+        #expect(job.requirements == [
+            "Релевантный опыт работы от 3-х лет.",
+            "Уверенное владение MS Excel и MS Power Point."
+        ])
+        #expect(!job.description.contains("КОГДА ВЫ С НАМИ"))
+        #expect(!job.requirements.joined(separator: " ").contains("Ваш график"))
+        #expect(job.companyDescription.contains("Группа «М. Видео-Эльдорадо»"))
+    }
+
     @Test("SuperJob vacancy detail decodes flexible fields")
     func superJobVacancyDetailDecodesFlexibleFields() throws {
         let json = """

@@ -60,6 +60,66 @@ final class APIService {
         return JobSearchResponse(listResponse: response, page: page, perPage: min(perPage, 100))
     }
 
+    /// Generic vacancy search supporting flexible cascade levels.
+    /// Pass `townId = nil` to search across all locations.
+    func searchVacancies(
+        page: Int,
+        perPage: Int,
+        resumeId: String? = nil,
+        keyword: String? = nil,
+        townId: String? = SuperJobConfig.defaultTownId,
+        filters: SearchFilters = SearchFilters()
+    ) async throws -> JobSearchResponse {
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "page", value: String(page)),
+            URLQueryItem(name: "count", value: String(min(perPage, 100))),
+            URLQueryItem(name: "order_field", value: "date"),
+            URLQueryItem(name: "order_direction", value: "desc")
+        ]
+        if let townId, !townId.isEmpty {
+            queryItems.append(URLQueryItem(name: "town", value: townId))
+        }
+        if let resumeId, !resumeId.isEmpty {
+            queryItems.append(URLQueryItem(name: "id_resume", value: resumeId))
+        }
+        // filters.keyword overrides cascade keyword when set
+        let effectiveKeyword = filters.keyword.isEmpty ? keyword : filters.keyword
+        if let kw = effectiveKeyword, !kw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            queryItems.append(URLQueryItem(name: "keyword", value: kw))
+        }
+        // filter-specific API params
+        if let salary = Int(filters.salaryFrom), salary > 0 {
+            queryItems.append(URLQueryItem(name: "payment_from", value: String(salary)))
+        }
+        if filters.hideSalaryless {
+            queryItems.append(URLQueryItem(name: "no_agreement", value: "1"))
+        }
+        for id in filters.employmentTypes.sorted() {
+            queryItems.append(URLQueryItem(name: "type_of_work", value: String(id)))
+        }
+        for id in filters.workFormats.sorted() {
+            queryItems.append(URLQueryItem(name: "place_of_work", value: String(id)))
+        }
+        if !filters.companyName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            queryItems.append(URLQueryItem(name: "firm_name", value: filters.companyName))
+        }
+        for code in filters.drivingLicenses.sorted() {
+            queryItems.append(URLQueryItem(name: "drive", value: code))
+        }
+        if !filters.foreignLanguage.isEmpty {
+            queryItems.append(URLQueryItem(name: "language", value: filters.foreignLanguage))
+        }
+
+        let response: SuperJobListResponse<SuperJobVacancy> = try await performGETRequest(
+            endpoint: "/2.0/vacancies/",
+            queryItems: queryItems,
+            responseType: SuperJobListResponse<SuperJobVacancy>.self,
+            requiresAuthentication: true
+        )
+
+        return JobSearchResponse(listResponse: response, page: page, perPage: min(perPage, 100))
+    }
+
     func getJobDetails(id: String) async throws -> JobDetail {
         try await performGETRequest(
             endpoint: "/2.0/vacancies/\(id)/",
@@ -134,12 +194,41 @@ final class APIService {
             parameters["comment"] = message
         }
 
-        return try await performPOSTFormRequest(
-            endpoint: "/2.0/send_cv_on_vacancy/",
-            parameters: parameters,
-            responseType: SuperJobApplyResponse.self,
-            requiresAuthentication: true
-        )
+        do {
+            return try await performPOSTFormRequest(
+                endpoint: "/2.0/send_cv_on_vacancy/",
+                parameters: parameters,
+                responseType: SuperJobApplyResponse.self,
+                requiresAuthentication: true
+            )
+        } catch APIError.apiMessage(let message) where Self.indicatesExternalApplication(message) {
+            throw APIError.requiresExternalApplication(url: Self.extractURL(from: message))
+        }
+    }
+
+    /// SuperJob sometimes refuses /send_cv_on_vacancy/ for vacancies where the
+    /// employer accepts responses only via a custom external form. The signal
+    /// arrives only as a free-form Russian error message — detect it heuristically.
+    private static func indicatesExternalApplication(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        let markers = [
+            "анкет",          // "...заполнить анкету..."
+            "на сайте",       // "...на сайте работодателя..."
+            "на её сайте",
+            "на ее сайте",
+            "external",
+            "внешн"
+        ]
+        return markers.contains { lower.contains($0) }
+    }
+
+    private static func extractURL(from text: String) -> String? {
+        let pattern = "https?://[A-Za-z0-9./?=_%&:#@~+\\-]+"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(location: 0, length: text.utf16.count)
+        guard let match = regex.firstMatch(in: text, range: range),
+              let swiftRange = Range(match.range, in: text) else { return nil }
+        return String(text[swiftRange])
     }
 
     // MARK: - Resumes
@@ -490,6 +579,7 @@ enum APIError: LocalizedError {
     case resumeRequired
     case unsupportedFeature(String)
     case apiMessage(String)
+    case requiresExternalApplication(url: String?)
 
     var errorDescription: String? {
         switch self {
@@ -525,6 +615,8 @@ enum APIError: LocalizedError {
             return message
         case .apiMessage(let message):
             return message
+        case .requiresExternalApplication:
+            return "Эта вакансия принимает отклики только через анкету на сайте работодателя."
         }
     }
 }

@@ -197,6 +197,7 @@ struct JobCardView: View {
             .foregroundColor(NeonTheme.text)
             .kerning(-0.6)
             .lineLimit(2)
+            .minimumScaleFactor(0.7)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -226,11 +227,17 @@ struct JobCardView: View {
         return Array(tags.prefix(3))
     }
 
+    private var descriptionPreview: String {
+        if !job.description.isEmpty { return job.description }
+        if !job.requirements.isEmpty { return job.requirements.prefix(3).joined(separator: " · ") }
+        return job.responsibilities.prefix(3).joined(separator: " · ")
+    }
+
     private var descriptionText: some View {
-        Text(job.description)
-            .font(.system(size: 15))
+        Text(descriptionPreview)
+            .font(.system(size: 13))
             .foregroundColor(NeonTheme.muted)
-            .lineSpacing(4)
+            .lineSpacing(3)
             .lineLimit(6)
     }
 
