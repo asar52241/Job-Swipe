@@ -161,6 +161,17 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
     let isArchive: Bool?
     let isStorage: Bool?
     let externalUrl: String?
+    let catalogues: [SuperJobCatalogue]?
+
+    /// SuperJob specialization IDs usable as the `catalogues` search filter.
+    /// Prefers leaf position IDs (most precise); falls back to top-level
+    /// catalogue IDs. Returns strings for direct use as query values.
+    var specializationIds: [String] {
+        guard let catalogues else { return [] }
+        let leaves = catalogues.flatMap { $0.positions?.compactMap { $0.id } ?? [] }
+        let ids = leaves.isEmpty ? catalogues.compactMap { $0.id } : leaves
+        return Array(Set(ids)).map(String.init)
+    }
 
     var logoUrl: String? {
         if let logo = clientLogo, isLikelyLogoUrl(logo) { return logo }
@@ -201,6 +212,7 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
         case isArchive = "is_archive"
         case isStorage = "is_storage"
         case externalUrl = "external_url"
+        case catalogues
     }
 
     init(
@@ -228,7 +240,8 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
         favorite: Bool? = nil,
         isArchive: Bool? = nil,
         isStorage: Bool? = nil,
-        externalUrl: String? = nil
+        externalUrl: String? = nil,
+        catalogues: [SuperJobCatalogue]? = nil
     ) {
         self.id = id
         self.profession = profession
@@ -255,6 +268,7 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
         self.isArchive = isArchive
         self.isStorage = isStorage
         self.externalUrl = externalUrl
+        self.catalogues = catalogues
     }
 
     init(from decoder: Decoder) throws {
@@ -285,6 +299,39 @@ struct SuperJobVacancy: Decodable, Identifiable, Equatable {
         isStorage = try container.decodeFlexibleBoolIfPresent(forKey: .isStorage)
         externalUrl = (try? container.decodeIfPresent(String.self, forKey: .externalUrl))
             .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        catalogues = try? container.decodeIfPresent([SuperJobCatalogue].self, forKey: .catalogues)
+    }
+}
+
+/// A SuperJob vacancy specialization category. The `catalogues` filter on
+/// `/2.0/vacancies/` accepts either the top-level catalogue ID or a leaf
+/// position ID; we decode both and prefer the leaves (see `specializationIds`).
+struct SuperJobCatalogue: Decodable, Equatable {
+    let id: Int?
+    let positions: [SuperJobCataloguePosition]?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case positions
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeFlexibleIntIfPresent(forKey: .id)
+        positions = try? container.decodeIfPresent([SuperJobCataloguePosition].self, forKey: .positions)
+    }
+}
+
+struct SuperJobCataloguePosition: Decodable, Equatable {
+    let id: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeFlexibleIntIfPresent(forKey: .id)
     }
 }
 

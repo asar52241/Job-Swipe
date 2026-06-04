@@ -17,6 +17,9 @@ struct Chat: Codable, Identifiable, Equatable {
     let lastMessage: String?
     let lastMessageDate: Date?
     let unreadCount: Int
+    /// Outcome of the application behind this thread. Drives the rejection
+    /// design in ChatView (and lets us tell «Отказ» from a generic «Ответ»).
+    let status: ApplicationStatus
 
     init(
         id: String,
@@ -26,7 +29,8 @@ struct Chat: Codable, Identifiable, Equatable {
         employerLogoUrl: String? = nil,
         lastMessage: String? = nil,
         lastMessageDate: Date? = nil,
-        unreadCount: Int = 0
+        unreadCount: Int = 0,
+        status: ApplicationStatus = .sent
     ) {
         self.id = id
         self.vacancyId = vacancyId
@@ -36,6 +40,7 @@ struct Chat: Codable, Identifiable, Equatable {
         self.lastMessage = lastMessage
         self.lastMessageDate = lastMessageDate
         self.unreadCount = unreadCount
+        self.status = status
     }
 
     /// Formatted time string for last message (e.g., "14:30", "Вчера", "21 ноя")

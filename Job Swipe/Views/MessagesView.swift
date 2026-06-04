@@ -127,6 +127,8 @@ struct MessagesView: View {
                             selectedChat = chat
                             viewModel.markAsRead(chatId: chat.id)
                         }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier("chat-row-\(chat.id)")
                 }
             }
         }

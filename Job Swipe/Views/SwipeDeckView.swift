@@ -470,7 +470,7 @@ private struct EmptyDeckView: View {
 }
 
 // MARK: - Toast View
-private struct ApplyToastView: View {
+struct ApplyToastView: View {
     let text: String
     let isError: Bool
 

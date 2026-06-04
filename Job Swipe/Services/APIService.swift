@@ -68,6 +68,7 @@ final class APIService {
         resumeId: String? = nil,
         keyword: String? = nil,
         townId: String? = SuperJobConfig.defaultTownId,
+        catalogues: [String] = [],
         filters: SearchFilters = SearchFilters()
     ) async throws -> JobSearchResponse {
         var queryItems: [URLQueryItem] = [
@@ -86,6 +87,9 @@ final class APIService {
         let effectiveKeyword = filters.keyword.isEmpty ? keyword : filters.keyword
         if let kw = effectiveKeyword, !kw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             queryItems.append(URLQueryItem(name: "keyword", value: kw))
+        }
+        for catalogueId in catalogues where !catalogueId.isEmpty {
+            queryItems.append(URLQueryItem(name: "catalogues", value: catalogueId))
         }
         // filter-specific API params
         if let salary = Int(filters.salaryFrom), salary > 0 {

@@ -31,6 +31,10 @@ Carthage/Checkouts/
 .Spotlight-V100
 .Trashes
 
+# Agent tooling scratch
+.workflow/
+.xcodebuildmcp/
+
 # IDE
 .idea/
 *.swp

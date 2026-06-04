@@ -139,3 +139,50 @@ For multi-step tasks, state a brief plan:
 
 ##MCP rules
 Always use context7 when I need code generation, setup or configuration steps, or library/API documentation. This means you should automatically use the Context7 MCP tools to resolve library id and get library docs without me having to explicitly ask.
+
+## Verify In Simulator Before Claiming Done
+
+**Never say a UI or behavior change is "done"/"fixed" without running it in the simulator.** This is the #1 recurring friction — the user has repeatedly had to ask "протестируй сам через xcodebuildmcp".
+
+After any change that touches UI or runtime behavior:
+1. Build & run via XcodeBuildMCP (`build_run_sim`; if defaults are set, often empty args after `session_show_defaults`).
+2. Drive the app to the screen/flow you changed (tap/swipe/type via UI automation).
+3. Capture a `screenshot` (or `snapshot_ui`) as evidence the change actually works.
+4. Only then report "готово", and reference what you observed.
+
+Default test device: **iPhone 13 Pro Max** (the user reviews layouts there). A green build is not verification — observe the running result.
+
+## Implementing Cloud Design Mockups (Neon)
+
+The user frequently sends Anthropic Cloud Design files (Neon theme) to redesign a screen. When implementing:
+- **Wire every element to real data**, never hardcode the mockup's placeholder content. Name, experience, skills, responses, counts must come from the actual account/API — not the static text in the HTML. (Past mistake: "ты перекопировал дизайн, но он никак не связан с текущей функциональностью".)
+- **Preserve existing functionality** — don't drop working controls (e.g. theme toggle) when restyling.
+- **Match the mockup pixel-for-pixel** on iPhone 13 Pro Max — the user checks tab bar text size, spacing, animations, and overflow precisely ("точь в точь").
+- All colors come from [NeonTheme.swift](Job Swipe/Utils/NeonTheme.swift); accent is `#A3FF12`.
+
+## Known Fragile Areas
+
+These have broken repeatedly. When touching them, fix the root cause durably — not a band-aid — and verify with a real problematic case in the simulator.
+
+| Area | Recurring symptom |
+|------|-------------------|
+| **Description ↔ Requirements parsing** (`JobDataAdapter`) | Requirements get dumped into "Описание"; some vacancies don't split. User asked for a permanent fix, not per-case patches. |
+| **Chat / message sync** (`MessagesViewModel`, `/messages` + `/messages/history/all/`) | Employer messages (esp. rejections) appear on the website but not in-app; chat body empty on expand though preview shows text. |
+| **Application status** (`Application`) | Rejection in chat must reflect as "Отказ" in Отклики, not stay "Ответ". |
+| **Questionnaire-gated vacancies** | Some vacancies require an external company form; applying should be guarded. Fix has regressed more than once — verify against a fresh example URL. |
+| **Company logos** | Logos intermittently fail to render on cards. |
+| **New-vacancy counter** | Counter logic has been reported as wrong/stale; re-check on empty-deck reload. |
+
+## Sensitive Data
+
+Don't echo, log, or commit OAuth tokens, auth codes, or the SuperJob secret key. If the user pastes one, use it for the immediate task only and don't repeat it back. The secret key lives in the `SUPERJOB_SECRET_KEY` build setting / Info.plist.
+
+## graphify
+
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+Rules:
+- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).

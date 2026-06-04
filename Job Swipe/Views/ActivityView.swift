@@ -323,7 +323,8 @@ struct ApplicationRowView: View {
 
     @ViewBuilder
     private func metaRow(style: NeonStatusStyle) -> some View {
-        if application.hasResponse || application.status == .invited || application.status == .response {
+        if application.status != .rejected &&
+            (application.hasResponse || application.status == .invited || application.status == .response) {
             HStack(spacing: 8) {
                 ZStack {
                     Circle().fill(NeonTheme.accent).frame(width: 18, height: 18)

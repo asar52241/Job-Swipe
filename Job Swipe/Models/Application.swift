@@ -63,10 +63,10 @@ enum ApplicationStatus: String, Codable, CaseIterable {
     }
 
     static func fromSuperJob(status: Int?, statusText: String?, hasResponse: Bool) -> ApplicationStatus {
-        if hasResponse {
-            return .response
-        }
-
+        // 🐞 Bug fix: classify the concrete outcome (отказ / приглашение) BEFORE
+        // falling back to the generic `.response`. Previously `hasResponse`
+        // short-circuited to `.response`, so a rejection that also carried an
+        // update (hasUpdates) was mislabeled "Ответ" instead of "Отказ".
         let normalizedText = (statusText ?? "").lowercased()
         if normalizedText.contains("отклон") ||
             normalizedText.contains("отказ") ||
@@ -85,8 +85,10 @@ enum ApplicationStatus: String, Codable, CaseIterable {
         case 2, 30:
             return .rejected
         default:
-            return .sent
+            break
         }
+
+        return hasResponse ? .response : .sent
     }
 }
 

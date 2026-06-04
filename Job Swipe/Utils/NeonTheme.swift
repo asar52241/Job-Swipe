@@ -24,6 +24,10 @@ struct NeonTheme {
     static let accentText = Color(hex: "0C100E")
     static let passRed    = Color(hex: "FF6B6B")
     static let favGold    = Color(hex: "FBBF24")
+    /// Humane rejection accent (per v-neon-conversation design).
+    static let coral      = Color(hex: "FF7A6B")
+    /// Dimmer than `muted` — for tertiary labels and subtle captions.
+    static let mutedDim   = Color(adaptiveDark: "5A615B", light: "9AA097")
 
     static let cardRadius: CGFloat = 24
 }

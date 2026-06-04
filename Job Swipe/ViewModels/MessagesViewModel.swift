@@ -91,18 +91,68 @@ class MessagesViewModel: ObservableObject {
                     state: .sent
                 ))
             }
+            // 🐞 Bug fix: the employer's response (отказ/приглашение) arrives in
+            // `status`/`status_text`, not in the cover-letter `body`. It was being
+            // dropped here, so rejections shown on the SuperJob site never appeared
+            // in the in-app chat thread.
+            if let employerMessage = employerResponseMessage(for: item) {
+                msgs.append(employerMessage)
+            }
             result[chatId] = msgs
         }
         return result
+    }
+
+    /// Builds the employer-side message (rejection / invitation / reply) for an
+    /// application thread, or `nil` when the employer hasn't responded yet.
+    ///
+    /// SuperJob's `/2.0/messages/history/all/` delivers the employer's reaction
+    /// only via `status` / `status_text` on the thread summary — there is no
+    /// separate per-thread message body — so we project that status into a
+    /// `.employer` message bubble.
+    private static func employerResponseMessage(for item: SuperJobApplication) -> Message? {
+        let hasResponse = item.hasUpdates || item.statusIndicatesResponse
+        let status = ApplicationStatus.fromSuperJob(
+            status: item.status,
+            statusText: item.statusText,
+            hasResponse: false
+        )
+        // Only surface a real employer reaction; "Отправлено"/"Просмотрено" are
+        // statuses, not messages from the employer.
+        guard hasResponse || status == .rejected || status == .invited else { return nil }
+
+        let trimmedStatusText = item.statusText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (trimmedStatusText?.isEmpty == false) ? trimmedStatusText! : status.displayName
+        let date = item.dateSent.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date()
+
+        return Message(
+            id: item.id + "-employer",
+            chatId: item.id,
+            text: text,
+            authorId: "employer",
+            authorType: .employer,
+            createdAt: date,
+            state: .unread
+        )
     }
 
     private static func chatsFrom(applications: [SuperJobApplication]) -> [Chat] {
         applications.map { item in
             let vacancyId = item.vacancyId.map(String.init) ?? item.vacancy?.id ?? item.id
             let lastDate = item.dateSent.map { Date(timeIntervalSince1970: TimeInterval($0)) }
-            let preview = item.body?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let lastMessage = (preview?.isEmpty == false ? preview : item.title)
+            // Prefer the employer's response (отказ/приглашение) for the preview;
+            // fall back to the cover letter, then the title.
+            let employerPreview = employerResponseMessage(for: item)?.text
+            let coverPreview = item.body?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lastMessage = employerPreview
+                ?? (coverPreview?.isEmpty == false ? coverPreview : item.title)
             let unread = item.hasUpdates ? 1 : 0
+            let hasResponse = item.hasUpdates || item.statusIndicatesResponse
+            let status = ApplicationStatus.fromSuperJob(
+                status: item.status,
+                statusText: item.statusText,
+                hasResponse: hasResponse
+            )
 
             return Chat(
                 id: item.id,
@@ -112,7 +162,8 @@ class MessagesViewModel: ObservableObject {
                 employerLogoUrl: item.vacancy?.logoUrl,
                 lastMessage: lastMessage,
                 lastMessageDate: lastDate,
-                unreadCount: unread
+                unreadCount: unread,
+                status: status
             )
         }
         .sorted { ($0.lastMessageDate ?? .distantPast) > ($1.lastMessageDate ?? .distantPast) }
@@ -183,7 +234,8 @@ class MessagesViewModel: ObservableObject {
                         employerLogoUrl: updatedChat.employerLogoUrl,
                         lastMessage: text,
                         lastMessageDate: Date(),
-                        unreadCount: 0
+                        unreadCount: 0,
+                        status: updatedChat.status
                     )
                     self.chats[index] = updatedChat
                 }
@@ -206,7 +258,8 @@ class MessagesViewModel: ObservableObject {
                 employerLogoUrl: updatedChat.employerLogoUrl,
                 lastMessage: updatedChat.lastMessage,
                 lastMessageDate: updatedChat.lastMessageDate,
-                unreadCount: 0
+                unreadCount: 0,
+                status: updatedChat.status
             )
             chats[index] = updatedChat
         }
