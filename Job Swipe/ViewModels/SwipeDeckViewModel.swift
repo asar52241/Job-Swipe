@@ -231,10 +231,11 @@ class SwipeDeckViewModel: ObservableObject {
     
     func favoriteCurrentJob() {
         guard let currentJob = currentJob else { return }
-        
+
         // Handle favorite action without moving to next job
         logSwipeAction(job: currentJob, action: .favorite)
-        
+        dataPersistence.syncFavoritedJobObject(currentJob, isFavorited: dataPersistence.isJobFavorited(currentJob.id))
+
         print("⭐ Favorited: \(currentJob.title) at \(currentJob.company)")
     }
     
@@ -320,6 +321,7 @@ class SwipeDeckViewModel: ObservableObject {
     /// Toggle favorite for a specific job
     func toggleFavorite(for job: Job) {
         logSwipeAction(job: job, action: .favorite)
+        dataPersistence.syncFavoritedJobObject(job, isFavorited: dataPersistence.isJobFavorited(job.id))
         print("⭐ Toggled favorite: \(job.title) at \(job.company)")
     }
     

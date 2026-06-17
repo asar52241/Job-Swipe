@@ -82,6 +82,7 @@ struct SimilarVacanciesView: View {
                         jobTitle: job.title,
                         jobCompany: job.company
                     )
+                    DataPersistence.shared.syncFavoritedJobObject(job, isFavorited: DataPersistence.shared.isJobFavorited(job.id))
                 },
                 onDismiss: { selectedJob = nil }
             )

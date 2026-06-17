@@ -1,9 +1,29 @@
 import SwiftUI
 
+enum ApplicationSegment: CaseIterable {
+    case applications, favorites
+    var label: String {
+        switch self {
+        case .applications: return "Отклики"
+        case .favorites: return "Избранное"
+        }
+    }
+}
+
 struct ActivityView: View {
     @EnvironmentObject private var oauthService: OAuthService
     @StateObject private var viewModel = ActivityViewModel()
+    @StateObject private var favoritesViewModel = FavoritesViewModel()
     @State private var filter: ActivityFilter = .all
+    @State private var segment: ApplicationSegment = .applications
+
+    // Apply-from-favorites flow (mirrors SimilarVacanciesView / SwipeView).
+    @State private var externalApplyPrompt: ExternalApplyPrompt?
+    @State private var externalSafariUrl: IdentifiedURL?
+    @State private var appliedJobIds: Set<String> = []
+    @State private var submittingJobIds: Set<String> = []
+    @State private var applyToastMessage: String?
+    @State private var isApplyToastError = false
 
     var body: some View {
         ZStack {
@@ -13,34 +33,284 @@ struct ActivityView: View {
                 neonHeader
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
-                    .padding(.bottom, 16)
+                    .padding(.bottom, 14)
 
-                if viewModel.isLoading && viewModel.applications.isEmpty {
-                    NeonLoadingView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let error = viewModel.error, viewModel.applications.isEmpty {
-                    NeonErrorView(message: error.localizedDescription) {
-                        Task { await viewModel.loadApplications() }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if viewModel.applications.isEmpty {
-                    NeonEmptyView { Task { await viewModel.loadApplications() } }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                segmentPill
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 14)
+
+                if segment == .applications {
+                    applicationsContent
                 } else {
-                    statsStrip
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 14)
+                    favoritesContent
+                }
+            }
 
-                    filterChips
-                        .padding(.bottom, 14)
-
-                    applicationsList
+            if let applyToastMessage {
+                VStack {
+                    Spacer()
+                    ApplyToastView(text: applyToastMessage, isError: isApplyToastError)
+                        .padding(.bottom, 120)
                 }
             }
         }
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await viewModel.loadApplications() }
-        .task { await viewModel.loadApplications() }
+        .task {
+            await viewModel.loadApplications()
+            favoritesViewModel.load()
+        }
+        .sheet(item: $externalApplyPrompt) { prompt in
+            ExternalApplySheet(
+                prompt: prompt,
+                onOpen: {
+                    externalSafariUrl = IdentifiedURL(url: prompt.url)
+                    externalApplyPrompt = nil
+                },
+                onCancel: { externalApplyPrompt = nil }
+            )
+            .presentationDetents([.medium])
+        }
+        .fullScreenCover(item: $externalSafariUrl) { item in
+            SafariView(url: item.url)
+                .ignoresSafeArea()
+        }
+    }
+
+    // MARK: - Segment pill
+
+    private var segmentPill: some View {
+        HStack(spacing: 4) {
+            ForEach(ApplicationSegment.allCases, id: \.self) { s in
+                segmentButton(s, count: count(for: s))
+            }
+        }
+        .padding(4)
+        .background(NeonTheme.surface)
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(NeonTheme.border, lineWidth: 1))
+    }
+
+    private func count(for s: ApplicationSegment) -> Int {
+        switch s {
+        case .applications: return viewModel.applications.count
+        case .favorites: return favoritesViewModel.favorites.count
+        }
+    }
+
+    @ViewBuilder
+    private func segmentButton(_ s: ApplicationSegment, count: Int) -> some View {
+        let isActive = segment == s
+        Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { segment = s }
+        } label: {
+            HStack(spacing: 7) {
+                Text(s.label)
+                    .font(.system(size: 14, weight: isActive ? .heavy : .semibold))
+                    .kerning(-0.2)
+                Text("\(count)")
+                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(
+                        Capsule().fill(isActive ? NeonTheme.accentText.opacity(0.16) : NeonTheme.surface2)
+                    )
+                    .foregroundColor(isActive ? NeonTheme.accentText.opacity(0.7) : NeonTheme.muted)
+            }
+            .foregroundColor(isActive ? NeonTheme.accentText : NeonTheme.muted)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(Capsule().fill(isActive ? NeonTheme.accent : Color.clear))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Applications segment
+
+    @ViewBuilder
+    private var applicationsContent: some View {
+        if viewModel.isLoading && viewModel.applications.isEmpty {
+            NeonLoadingView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let error = viewModel.error, viewModel.applications.isEmpty {
+            NeonErrorView(message: error.localizedDescription) {
+                Task { await viewModel.loadApplications() }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if viewModel.applications.isEmpty {
+            NeonEmptyView { Task { await viewModel.loadApplications() } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            statsStrip
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
+
+            filterChips
+                .padding(.bottom, 14)
+
+            applicationsList
+        }
+    }
+
+    // MARK: - Favorites segment
+
+    @ViewBuilder
+    private var favoritesContent: some View {
+        if favoritesViewModel.favorites.isEmpty {
+            favoritesEmptyState
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    favoritesSubheader
+                        .padding(.bottom, 2)
+                    ForEach(favoritesViewModel.favorites) { favorite in
+                        FavoriteRowView(
+                            favorite: favorite,
+                            isApplied: appliedJobIds.contains(favorite.id),
+                            onApply: { submitApplication(for: favorite.job) },
+                            onRemove: {
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                    favoritesViewModel.remove(jobId: favorite.id)
+                                }
+                            }
+                        )
+                        // 🐞 Bug fix: pin identity so SwiftUI re-creates the row's
+                        // swipe @State (offset/revealed) for each favorite instead of
+                        // reusing a recycled LazyVStack host. Without this a just-added
+                        // favorite could inherit a removed row's offset (-600) and render
+                        // stuck in the swiped-left "Убрать" state, impossible to view.
+                        .id(favorite.id)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private var favoritesSubheader: some View {
+        let n = favoritesViewModel.favorites.count
+        return HStack(spacing: 6) {
+            Text("Сохранено \(n) \(Self.vacancyWord(n))")
+            Text("·").foregroundColor(NeonTheme.mutedDim)
+            Text("свайп влево чтобы убрать")
+            Spacer()
+        }
+        .font(.system(size: 12.5, weight: .medium))
+        .foregroundColor(NeonTheme.muted)
+        .padding(.top, 2)
+    }
+
+    private var favoritesEmptyState: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 24)
+                    .fill(NeonTheme.accent.opacity(0.10))
+                    .frame(width: 84, height: 84)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24)
+                            .stroke(NeonTheme.accent.opacity(0.24), lineWidth: 1)
+                    )
+                Image(systemName: "star.fill")
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundColor(NeonTheme.accent)
+            }
+            .padding(.bottom, 22)
+
+            Text("Пока нет избранных вакансий")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundColor(NeonTheme.text)
+                .kerning(-0.4)
+
+            Text("Жмите звезду на интересной вакансии в ленте — она появится здесь, чтобы вернуться позже.")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(NeonTheme.muted)
+                .multilineTextAlignment(.center)
+                .lineSpacing(2)
+                .frame(maxWidth: 260)
+                .padding(.top, 8)
+
+            Button {
+                NotificationCenter.default.post(name: .switchToSearchTab, object: nil)
+            } label: {
+                Text("Перейти в ленту")
+                    .font(.system(size: 14, weight: .heavy))
+                    .kerning(-0.2)
+                    .foregroundColor(NeonTheme.accentText)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                    .background(NeonTheme.accent)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 22)
+        }
+        .padding(.horizontal, 36)
+    }
+
+    private static func vacancyWord(_ n: Int) -> String {
+        let mod10 = n % 10, mod100 = n % 100
+        if mod10 == 1 && mod100 != 11 { return "вакансия" }
+        if (2...4).contains(mod10) && !(12...14).contains(mod100) { return "вакансии" }
+        return "вакансий"
+    }
+
+    // MARK: - Apply flow (mirrors SimilarVacanciesView.submitApplication)
+
+    private func submitApplication(for job: Job) {
+        guard !submittingJobIds.contains(job.id), !appliedJobIds.contains(job.id) else { return }
+
+        // Questionnaire-gated vacancy with a known external form — skip the API.
+        if job.externalApplyUrl != nil {
+            if let prompt = ExternalApplyPrompt(job: job, candidateUrl: nil) {
+                externalApplyPrompt = prompt
+            } else {
+                showApplyToast("Эта вакансия требует анкеты на сайте работодателя", isError: true)
+            }
+            return
+        }
+
+        submittingJobIds.insert(job.id)
+        Task {
+            do {
+                _ = try await APIService.shared.applyToJob(vacancyId: job.id, message: nil)
+                await MainActor.run {
+                    submittingJobIds.remove(job.id)
+                    appliedJobIds.insert(job.id)
+                    showApplyToast("Отклик отправлен", isError: false)
+                }
+            } catch APIError.requiresExternalApplication(let url) {
+                await MainActor.run {
+                    submittingJobIds.remove(job.id)
+                    if let prompt = ExternalApplyPrompt(job: job, candidateUrl: url) {
+                        externalApplyPrompt = prompt
+                    } else {
+                        showApplyToast("Эта вакансия требует анкеты на сайте работодателя", isError: true)
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    submittingJobIds.remove(job.id)
+                    showApplyToast(error.localizedDescription, isError: true)
+                }
+            }
+        }
+    }
+
+    private func showApplyToast(_ message: String, isError: Bool) {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            applyToastMessage = message
+            isApplyToastError = isError
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                applyToastMessage = nil
+                isApplyToastError = false
+            }
+        }
     }
 
     // MARK: - Header
@@ -425,6 +695,264 @@ struct NeonStatusStyle {
         case .rejected:
             return .init(text: NeonTheme.passRed, tint: NeonTheme.passRed.opacity(0.14), borderless: true)
         }
+    }
+}
+
+// MARK: - Favorite Row (per B✦ Neon — Избранное)
+
+struct FavoriteRowView: View {
+    let favorite: FavoritedJob
+    let isApplied: Bool
+    let onApply: () -> Void
+    let onRemove: () -> Void
+
+    @State private var offset: CGFloat = 0
+    @State private var revealed = false
+    private let reveal: CGFloat = 84
+
+    private var job: Job { favorite.job }
+    private var needsForm: Bool { job.externalApplyUrl != nil }
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            removeAction
+            card
+                .offset(x: offset)
+                .gesture(dragGesture)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: NeonTheme.cardRadius))
+    }
+
+    // MARK: Remove action (revealed on swipe-left)
+
+    private var removeAction: some View {
+        ZStack(alignment: .trailing) {
+            NeonTheme.coral.opacity(0.16)
+            VStack(spacing: 4) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .bold))
+                Text("Убрать")
+                    .font(.system(size: 11, weight: .bold))
+            }
+            .foregroundColor(NeonTheme.coral)
+            .padding(.trailing, 22)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { triggerRemove() }
+    }
+
+    // MARK: Card
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .top, spacing: 12) {
+                logo
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(job.title)
+                        .font(.system(size: 16.5, weight: .bold))
+                        .foregroundColor(NeonTheme.text)
+                        .kerning(-0.4)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 7) {
+                        Text(job.company)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(NeonTheme.text.opacity(0.78))
+                            .lineLimit(1)
+                        if !job.location.isEmpty {
+                            Text("·").foregroundColor(NeonTheme.mutedDim)
+                            HStack(spacing: 3) {
+                                Image(systemName: "mappin.and.ellipse")
+                                    .font(.system(size: 10, weight: .medium))
+                                Text(job.location).lineLimit(1)
+                            }
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(NeonTheme.muted)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(job.salary)
+                        .font(.system(size: 15.5, weight: .heavy, design: .monospaced))
+                        .foregroundColor(NeonTheme.text)
+                        .kerning(-0.3)
+                        .lineLimit(1)
+                    Text(metaLine)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(NeonTheme.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                applyButton
+            }
+
+            if needsForm && !isApplied {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("Требует заполнения анкеты работодателя")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Spacer(minLength: 0)
+                }
+                .foregroundColor(NeonTheme.favGold)
+            }
+        }
+        .padding(14)
+        .background(NeonTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: NeonTheme.cardRadius))
+        .overlay(
+            RoundedRectangle(cornerRadius: NeonTheme.cardRadius)
+                .stroke(NeonTheme.border, lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private var applyButton: some View {
+        if isApplied {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .heavy))
+                Text("Отклик отправлен")
+                    .font(.system(size: 13.5, weight: .bold))
+            }
+            .foregroundColor(NeonTheme.accentDark)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(NeonTheme.accent.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+        } else if needsForm {
+            Button(action: onApply) {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 12, weight: .bold))
+                    Text("Анкета")
+                        .font(.system(size: 13.5, weight: .bold))
+                }
+                .foregroundColor(NeonTheme.text)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(NeonTheme.surface2)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(NeonTheme.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        } else {
+            Button(action: onApply) {
+                Text("Откликнуться")
+                    .font(.system(size: 13.5, weight: .heavy))
+                    .kerning(-0.2)
+                    .foregroundColor(NeonTheme.accentText)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(NeonTheme.accent)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var logo: some View {
+        Group {
+            if let urlStr = job.companyLogo, let url = URL(string: urlStr) {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let img): img.resizable().aspectRatio(contentMode: .fill)
+                    default: logoInitial
+                    }
+                }
+            } else {
+                logoInitial
+            }
+        }
+        .frame(width: 46, height: 46)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var logoInitial: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12).fill(NeonTheme.surface2)
+            Text(String(job.company.prefix(1)).uppercased())
+                .font(.system(size: 16, weight: .heavy))
+                .foregroundColor(NeonTheme.text)
+        }
+    }
+
+    private var metaLine: String {
+        var parts: [String] = []
+        if let f = job.workFormat, !f.isEmpty { parts.append(f) }
+        if let s = job.schedule, !s.isEmpty { parts.append(s) }
+        parts.append("добавлено \(relativeAgo)")
+        return parts.joined(separator: " · ")
+    }
+
+    private var relativeAgo: String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        formatter.locale = Locale(identifier: "ru_RU")
+        return formatter.localizedString(for: favorite.addedAt, relativeTo: Date())
+    }
+
+    // MARK: Swipe-left gesture
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onChanged { value in
+                guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                let base: CGFloat = revealed ? -reveal : 0
+                offset = max(-reveal - 48, min(0, base + value.translation.width))
+            }
+            .onEnded { value in
+                let base: CGFloat = revealed ? -reveal : 0
+                let final = base + value.translation.width
+                if final < -(reveal + 12) {
+                    triggerRemove()
+                } else {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                        revealed = final < -reveal / 2
+                        offset = revealed ? -reveal : 0
+                    }
+                }
+            }
+    }
+
+    private func triggerRemove() {
+        withAnimation(.easeInOut(duration: 0.18)) { offset = -600 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { onRemove() }
+    }
+}
+
+// MARK: - Favorites ViewModel
+
+@MainActor
+final class FavoritesViewModel: ObservableObject {
+    @Published var favorites: [FavoritedJob] = []
+
+    private let dataPersistence = DataPersistence.shared
+    private var observer: NSObjectProtocol?
+
+    init() {
+        observer = NotificationCenter.default.addObserver(
+            forName: .swipeHistoryDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.load() }
+        }
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    func load() {
+        favorites = dataPersistence.getFavoritedJobObjects()
+    }
+
+    func remove(jobId: String) {
+        favorites.removeAll { $0.id == jobId }
+        dataPersistence.removeFromFavorites(jobId: jobId)
     }
 }
 

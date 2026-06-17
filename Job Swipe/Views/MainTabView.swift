@@ -5,6 +5,12 @@
 
 import SwiftUI
 
+extension Notification.Name {
+    /// Posted to jump back to the Поиск (swipe feed) tab — e.g. the empty
+    /// Избранное state's "Перейти в ленту" button.
+    static let switchToSearchTab = Notification.Name("switchToSearchTab")
+}
+
 struct MainTabView: View {
     @StateObject private var messagesViewModel = MessagesViewModel()
     @State private var selectedTab = 0
@@ -49,6 +55,11 @@ struct MainTabView: View {
                 .padding(.bottom, 18)
         }
         .ignoresSafeArea(edges: .bottom)
+        .onReceive(NotificationCenter.default.publisher(for: .switchToSearchTab)) { _ in
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.76)) {
+                selectedTab = 0
+            }
+        }
     }
 
     // MARK: - Floating Pill Tab Bar

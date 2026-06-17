@@ -29,6 +29,18 @@ struct SwipeRecord: Codable {
     }
 }
 
+// MARK: - Favorited Job Model
+
+/// A favorited vacancy with the full `Job` payload so the Избранное segment can
+/// render salary, logo, city and format without re-fetching from the API. The
+/// plain favorited-IDs list (see `favoritedJobsKey`) stays the source of truth
+/// for membership; this store mirrors it with the rich data for display.
+struct FavoritedJob: Codable, Identifiable, Equatable {
+    let job: Job
+    let addedAt: Date
+    var id: String { job.id }
+}
+
 // MARK: - Data Persistence Service
 
 class DataPersistence {
@@ -39,6 +51,7 @@ class DataPersistence {
     private let likedJobsKey = "liked_jobs"
     private let dislikedJobsKey = "disliked_jobs"
     private let favoritedJobsKey = "favorited_jobs"
+    private let favoritedJobsDataKey = "favorited_jobs_data"
     
     private init() {}
     
@@ -170,17 +183,48 @@ class DataPersistence {
     func isJobFavorited(_ jobId: String) -> Bool {
         return getFavoritedJobs().contains(jobId)
     }
-    
+
+    // MARK: - Favorited Job Objects (rich payload for the Избранное segment)
+
+    /// Returns favorited vacancies with their full `Job` payload, newest first.
+    /// Filtered to entries still present in the favorited-IDs source of truth so a
+    /// stale object can never outlive an un-favorite.
+    func getFavoritedJobObjects() -> [FavoritedJob] {
+        let ids = Set(getFavoritedJobs())
+        return loadFavoritedJobObjects()
+            .filter { ids.contains($0.id) }
+            .sorted { $0.addedAt > $1.addedAt }
+    }
+
+    /// Mirrors the favorited-IDs toggle with the rich-object store. Call right
+    /// after a `.favorite` swipe is logged, passing the resulting membership.
+    func syncFavoritedJobObject(_ job: Job, isFavorited: Bool) {
+        var items = loadFavoritedJobObjects()
+        items.removeAll { $0.id == job.id }
+        if isFavorited {
+            items.insert(FavoritedJob(job: job, addedAt: Date()), at: 0)
+            if items.count > 1000 { items = Array(items.prefix(1000)) }
+        }
+        saveFavoritedJobObjects(items)
+    }
+
     /// Removes a job from favorites and updates swipe history
     func removeFromFavorites(jobId: String) {
         var favoritedJobs = getFavoritedJobs()
         favoritedJobs.removeAll { $0 == jobId }
         userDefaults.set(favoritedJobs, forKey: favoritedJobsKey)
 
+        // Drop the rich payload so the Избранное segment refreshes immediately.
+        var objects = loadFavoritedJobObjects()
+        objects.removeAll { $0.id == jobId }
+        saveFavoritedJobObjects(objects)
+
         // Also remove the favorite SwipeRecord from history
         var history = getSwipeHistory()
         history.removeAll { $0.jobId == jobId && $0.action == .favorite }
         saveSwipeHistory(history)
+
+        NotificationCenter.default.post(name: .swipeHistoryDidChange, object: nil)
 
         print("🗑️ Removed job \(jobId) from favorites")
     }
@@ -199,6 +243,11 @@ class DataPersistence {
         userDefaults.set(likedJobs, forKey: likedJobsKey)
         userDefaults.set(dislikedJobs, forKey: dislikedJobsKey)
         userDefaults.set(favoritedJobs, forKey: favoritedJobsKey)
+
+        // Drop the rich favorite payload too.
+        var favoriteObjects = loadFavoritedJobObjects()
+        favoriteObjects.removeAll { $0.id == jobId }
+        saveFavoritedJobObjects(favoriteObjects)
 
         // Remove all SwipeRecords for this job from history
         var history = getSwipeHistory()
@@ -242,6 +291,7 @@ class DataPersistence {
         userDefaults.removeObject(forKey: likedJobsKey)
         userDefaults.removeObject(forKey: dislikedJobsKey)
         userDefaults.removeObject(forKey: favoritedJobsKey)
+        userDefaults.removeObject(forKey: favoritedJobsDataKey)
         print("🗑️ Cleared all swipe history")
     }
     
@@ -270,6 +320,25 @@ class DataPersistence {
             userDefaults.set(data, forKey: swipeHistoryKey)
         } catch {
             print("❌ Error saving swipe history: \(error)")
+        }
+    }
+
+    private func loadFavoritedJobObjects() -> [FavoritedJob] {
+        guard let data = userDefaults.data(forKey: favoritedJobsDataKey) else { return [] }
+        do {
+            return try JSONDecoder().decode([FavoritedJob].self, from: data)
+        } catch {
+            print("❌ Error decoding favorited job objects: \(error)")
+            return []
+        }
+    }
+
+    private func saveFavoritedJobObjects(_ items: [FavoritedJob]) {
+        do {
+            let data = try JSONEncoder().encode(items)
+            userDefaults.set(data, forKey: favoritedJobsDataKey)
+        } catch {
+            print("❌ Error saving favorited job objects: \(error)")
         }
     }
     
