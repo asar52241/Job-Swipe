@@ -29,39 +29,15 @@ struct DateUtility {
     /// - Parameter date: The date to compare against current time
     /// - Returns: Localized relative time string (e.g., "Just posted", "Posted 2 hours ago")
     static func relativeTimeString(from date: Date) -> String {
-        let now = Date()
-        let timeInterval = now.timeIntervalSince(date)
-
-        // Convert to hours
-        let hours = Int(timeInterval / 3600)
-
-        // Less than 1 hour
-        if hours < 1 {
+        // Less than 1 hour keeps the bespoke wording; everything else is handled by
+        // RelativeDateTimeFormatter, which produces Russian plural forms for free.
+        if Date().timeIntervalSince(date) < 3600 {
             return "Только что опубликовано"
         }
-
-        // Less than 24 hours
-        if hours < 24 {
-            let hoursWord = pluralizeRussian(count: hours, singular: "час", few: "часа", many: "часов")
-            return "Опубликовано \(hours) \(hoursWord) назад"
-        }
-
-        // Convert to days
-        let days = Int(timeInterval / 86400)
-
-        // 1 day (yesterday)
-        if days == 1 {
-            return "Опубликовано вчера"
-        }
-
-        // 2-30 days
-        if days <= 30 {
-            let daysWord = pluralizeRussian(count: days, singular: "день", few: "дня", many: "дней")
-            return "Опубликовано \(days) \(daysWord) назад"
-        }
-
-        // More than 30 days
-        return "Опубликовано более месяца назад"
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "ru_RU")
+        formatter.unitsStyle = .full
+        return "Опубликовано \(formatter.localizedString(for: date, relativeTo: Date()))"
     }
 
     /// Formats a date for tooltip display (DD.MM.YYYY, HH:MM)
@@ -82,25 +58,5 @@ struct DateUtility {
         let timeInterval = now.timeIntervalSince(date)
         let hours = timeInterval / 3600
         return hours < 48
-    }
-
-    /// Helper function for Russian plural forms
-    /// - Parameters:
-    ///   - count: The number to pluralize
-    ///   - singular: Singular form (1: "час")
-    ///   - few: Few form (2-4: "часа")
-    ///   - many: Many form (5+: "часов")
-    /// - Returns: Correct plural form
-    private static func pluralizeRussian(count: Int, singular: String, few: String, many: String) -> String {
-        let mod10 = count % 10
-        let mod100 = count % 100
-
-        if mod10 == 1 && mod100 != 11 {
-            return singular
-        } else if mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20) {
-            return few
-        } else {
-            return many
-        }
     }
 }

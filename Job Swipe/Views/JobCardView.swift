@@ -394,7 +394,7 @@ struct VerifiedBadge: View {
     }
 }
 
-// MARK: - FlowLayout (kept for compatibility)
+// MARK: - FlowLayout
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
 
