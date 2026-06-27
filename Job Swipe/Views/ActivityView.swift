@@ -53,7 +53,26 @@ struct ActivityView: View {
                         .padding(.bottom, 120)
                 }
             }
+
+            if segment == .favorites, let pending = favoritesViewModel.pendingUndo {
+                VStack {
+                    Spacer()
+                    FavoriteUndoToast(
+                        title: pending.job.title,
+                        secondsLeft: favoritesViewModel.undoSecondsLeft,
+                        onUndo: {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                favoritesViewModel.undoRemove()
+                            }
+                        }
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8) // tab-bar clearance already reserved by MainTabView's safeAreaInset
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
         }
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: favoritesViewModel.pendingUndo)
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await viewModel.loadApplications() }
         .task {
@@ -161,33 +180,35 @@ struct ActivityView: View {
             favoritesEmptyState
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView {
-                LazyVStack(spacing: 10) {
-                    favoritesSubheader
-                        .padding(.bottom, 2)
-                    ForEach(favoritesViewModel.favorites) { favorite in
-                        FavoriteRowView(
-                            favorite: favorite,
-                            isApplied: appliedJobIds.contains(favorite.id),
-                            onApply: { submitApplication(for: favorite.job) },
-                            onRemove: {
-                                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                                    favoritesViewModel.remove(jobId: favorite.id)
-                                }
-                            }
-                        )
-                        // 🐞 Bug fix: pin identity so SwiftUI re-creates the row's
-                        // swipe @State (offset/revealed) for each favorite instead of
-                        // reusing a recycled LazyVStack host. Without this a just-added
-                        // favorite could inherit a removed row's offset (-600) and render
-                        // stuck in the swiped-left "Убрать" state, impossible to view.
-                        .id(favorite.id)
+            List {
+                favoritesSubheader
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 6, trailing: 16))
+
+                ForEach(favoritesViewModel.favorites) { favorite in
+                    FavoriteRowView(
+                        favorite: favorite,
+                        isApplied: appliedJobIds.contains(favorite.id),
+                        onApply: { submitApplication(for: favorite.job) }
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            favoritesViewModel.remove(jobId: favorite.id)
+                        } label: {
+                            Label("Убрать", systemImage: "xmark")
+                        }
+                        .tint(NeonTheme.coral)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .scrollIndicators(.hidden)
+            .environment(\.defaultMinListRowHeight, 0)
         }
     }
 
@@ -704,41 +725,12 @@ struct FavoriteRowView: View {
     let favorite: FavoritedJob
     let isApplied: Bool
     let onApply: () -> Void
-    let onRemove: () -> Void
-
-    @State private var offset: CGFloat = 0
-    @State private var revealed = false
-    private let reveal: CGFloat = 84
 
     private var job: Job { favorite.job }
     private var needsForm: Bool { job.externalApplyUrl != nil }
 
     var body: some View {
-        ZStack(alignment: .trailing) {
-            removeAction
-            card
-                .offset(x: offset)
-                .gesture(dragGesture)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: NeonTheme.cardRadius))
-    }
-
-    // MARK: Remove action (revealed on swipe-left)
-
-    private var removeAction: some View {
-        ZStack(alignment: .trailing) {
-            NeonTheme.coral.opacity(0.16)
-            VStack(spacing: 4) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 17, weight: .bold))
-                Text("Убрать")
-                    .font(.system(size: 11, weight: .bold))
-            }
-            .foregroundColor(NeonTheme.coral)
-            .padding(.trailing, 22)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { triggerRemove() }
+        card
     }
 
     // MARK: Card
@@ -895,34 +887,6 @@ struct FavoriteRowView: View {
         formatter.locale = Locale(identifier: "ru_RU")
         return formatter.localizedString(for: favorite.addedAt, relativeTo: Date())
     }
-
-    // MARK: Swipe-left gesture
-
-    private var dragGesture: some Gesture {
-        DragGesture(minimumDistance: 14)
-            .onChanged { value in
-                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                let base: CGFloat = revealed ? -reveal : 0
-                offset = max(-reveal - 48, min(0, base + value.translation.width))
-            }
-            .onEnded { value in
-                let base: CGFloat = revealed ? -reveal : 0
-                let final = base + value.translation.width
-                if final < -(reveal + 12) {
-                    triggerRemove()
-                } else {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
-                        revealed = final < -reveal / 2
-                        offset = revealed ? -reveal : 0
-                    }
-                }
-            }
-    }
-
-    private func triggerRemove() {
-        withAnimation(.easeInOut(duration: 0.18)) { offset = -600 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { onRemove() }
-    }
 }
 
 // MARK: - Favorites ViewModel
@@ -930,9 +894,13 @@ struct FavoriteRowView: View {
 @MainActor
 final class FavoritesViewModel: ObservableObject {
     @Published var favorites: [FavoritedJob] = []
+    @Published var pendingUndo: FavoritedJob?
+    @Published var undoSecondsLeft = 0
 
     private let dataPersistence = DataPersistence.shared
     private var observer: NSObjectProtocol?
+    private var undoTask: Task<Void, Never>?
+    private let undoWindow = 5
 
     init() {
         observer = NotificationCenter.default.addObserver(
@@ -951,8 +919,74 @@ final class FavoritesViewModel: ObservableObject {
     }
 
     func remove(jobId: String) {
+        guard let removed = favorites.first(where: { $0.id == jobId }) else { return }
         favorites.removeAll { $0.id == jobId }
         dataPersistence.removeFromFavorites(jobId: jobId)
+        startUndoCountdown(for: removed)
+    }
+
+    func undoRemove() {
+        guard let favorite = pendingUndo else { return }
+        undoTask?.cancel()
+        pendingUndo = nil
+        dataPersistence.restoreFavorite(favorite) // notification reloads `favorites`
+    }
+
+    private func startUndoCountdown(for favorite: FavoritedJob) {
+        undoTask?.cancel()
+        pendingUndo = favorite
+        undoSecondsLeft = undoWindow
+        undoTask = Task { @MainActor [weak self] in
+            while let self, self.undoSecondsLeft > 0 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                self.undoSecondsLeft -= 1
+            }
+            self?.pendingUndo = nil
+        }
+    }
+}
+
+// MARK: - Favorite Undo Toast
+
+private struct FavoriteUndoToast: View {
+    let title: String
+    let secondsLeft: Int
+    let onUndo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "trash")
+                .foregroundColor(NeonTheme.bg.opacity(0.7))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Убрано из избранного")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(NeonTheme.bg)
+                Text(title)
+                    .font(.system(size: 12))
+                    .foregroundColor(NeonTheme.bg.opacity(0.6))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button(action: onUndo) {
+                HStack(spacing: 6) {
+                    Text("Отменить")
+                        .font(.system(size: 13, weight: .heavy))
+                    Text("\(secondsLeft)")
+                        .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                        .frame(minWidth: 16)
+                }
+                .foregroundColor(NeonTheme.accent)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        // Inverted snackbar: NeonTheme.text is dark in light mode / light in dark mode,
+        // so it stays high-contrast against bg in both themes.
+        .background(NeonTheme.text)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
     }
 }
 

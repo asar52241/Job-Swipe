@@ -18,8 +18,6 @@ struct JobCardView: View {
     @State private var showDislikeIndicator = false
     @State private var isProgrammaticallyAnimating = false
 
-    private let dataPersistence = DataPersistence.shared
-
     init(job: Job, onSwipe: ((SwipeAction) -> Void)? = nil, externalSwipeTrigger: SwipeAction? = nil, isInteractive: Bool = true, onTap: (() -> Void)? = nil) {
         self.job = job
         self.onSwipe = onSwipe
@@ -37,7 +35,6 @@ struct JobCardView: View {
                 RoundedRectangle(cornerRadius: NeonTheme.cardRadius)
                     .stroke(NeonTheme.border, lineWidth: 1)
             )
-            .shadow(color: .black.opacity(0.5), radius: 30, x: 0, y: 15)
             .offset(dragOffset)
             .rotationEffect(.degrees(Double(dragOffset.width / 20)))
             .scaleEffect(isDragging ? 1.03 : 1.0)
@@ -67,61 +64,70 @@ struct JobCardView: View {
     private var salaryBanner: some View {
         ZStack(alignment: .topLeading) {
             LinearGradient(
-                colors: [NeonTheme.accent, NeonTheme.accentDark],
+                stops: [
+                    .init(color: Color(hex: "B7FF45"), location: 0),
+                    .init(color: Color(hex: "A3FF12"), location: 0.46),
+                    .init(color: Color(hex: "8BE800"), location: 1)
+                ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
 
-            // Subtle grid overlay
-            GeometryReader { geo in
-                Canvas { ctx, size in
-                    let step: CGFloat = 20
-                    var x: CGFloat = 0
-                    while x <= size.width {
-                        ctx.stroke(Path { p in p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height)) },
-                                   with: .color(.black.opacity(0.04)), lineWidth: 1)
-                        x += step
-                    }
-                    var y: CGFloat = 0
-                    while y <= size.height {
-                        ctx.stroke(Path { p in p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y)) },
-                                   with: .color(.black.opacity(0.04)), lineWidth: 1)
-                        y += step
-                    }
-                }
-                .frame(width: geo.size.width, height: geo.size.height)
-            }
+            // Diagonal white sheen
+            LinearGradient(
+                colors: [Color.white.opacity(0.35), Color.white.opacity(0)],
+                startPoint: .topTrailing,
+                endPoint: .center
+            )
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text(salaryNoteLabel)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(NeonTheme.accentText.opacity(0.6))
-                            .kerning(1.0)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(NeonTheme.accentText.opacity(0.62))
+                            .kerning(1.5)
                             .textCase(.uppercase)
-                        Text(job.salary)
-                            .font(.system(size: 26, weight: .heavy))
-                            .foregroundColor(NeonTheme.accentText)
-                            .kerning(-0.8)
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(job.salary)
+                                .font(.system(size: 34, weight: .heavy))
+                                .foregroundColor(NeonTheme.accentText)
+                                .kerning(-1.2)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                            if hasSalary {
+                                Text("/мес")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundColor(NeonTheme.accentText.opacity(0.55))
+                                    .fixedSize()
+                            }
+                        }
                     }
                     Spacer()
                     if isNewJob {
                         Text("NEW")
-                            .font(.system(size: 9, weight: .bold))
-                            .kerning(0.8)
-                            .foregroundColor(NeonTheme.accent)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                            .font(.system(size: 11, weight: .heavy))
+                            .kerning(0.6)
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
                             .background(NeonTheme.accentText)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
                     }
                 }
             }
             .padding(.horizontal, 22)
-            .padding(.vertical, 20)
+            .padding(.vertical, 18)
         }
-        .frame(height: 90)
+        .frame(height: 92)
+    }
+
+    /// A real salary range is shown vs. a "по договорённости" placeholder.
+    private var hasSalary: Bool {
+        let s = job.salary.lowercased()
+        return !(s.isEmpty
+            || s.contains("договор")
+            || s.contains("не указан"))
     }
 
     private var salaryNoteLabel: String {
@@ -137,28 +143,27 @@ struct JobCardView: View {
             titleText
             metaTagsRow
             descriptionText
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
+            detailFooter
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 20)
     }
 
     private var companyRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             companyBadge
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(job.company)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundColor(NeonTheme.text)
+                    .kerning(-0.3)
                     .lineLimit(1)
                 Text(relativePostedDate)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(NeonTheme.muted)
             }
             Spacer()
-            if let _ = dataPersistence.getLastSwipeAction(for: job.id) {
-                seenBadge
-            }
         }
     }
 
@@ -177,54 +182,59 @@ struct JobCardView: View {
                 companyInitialView
             }
         }
-        .frame(width: 32, height: 32)
-        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .frame(width: 46, height: 46)
+        .clipShape(RoundedRectangle(cornerRadius: 13))
     }
 
     private var companyInitialView: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 9)
+            RoundedRectangle(cornerRadius: 13)
                 .fill(NeonTheme.surface2)
             Text(String(job.company.prefix(1)).uppercased())
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(size: 18, weight: .heavy))
                 .foregroundColor(NeonTheme.text)
         }
     }
 
     private var titleText: some View {
         Text(job.title)
-            .font(.system(size: 22, weight: .bold))
+            .font(.system(size: 23, weight: .bold))
             .foregroundColor(NeonTheme.text)
-            .kerning(-0.6)
-            .lineLimit(2)
+            .kerning(-0.7)
+            .lineLimit(3)
             .minimumScaleFactor(0.7)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private var metaTagsRow: some View {
-        HStack(spacing: 6) {
-            ForEach(metaTags, id: \.self) { tag in
-                Text(tag)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(NeonTheme.muted)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(NeonTheme.surface2)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(NeonTheme.border, lineWidth: 1)
-                    )
+        FlowLayout(spacing: 8) {
+            ForEach(metaTags, id: \.text) { tag in
+                HStack(spacing: 6) {
+                    Image(systemName: tag.icon)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(NeonTheme.muted)
+                    Text(tag.text)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(NeonTheme.text)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11)
+                        .stroke(NeonTheme.border, lineWidth: 1)
+                )
             }
         }
     }
 
-    private var metaTags: [String] {
-        var tags: [String] = []
-        tags.append(job.location)
-        if let format = job.workFormat { tags.append(format) }
-        if let exp = job.experience { tags.append(exp) }
-        return Array(tags.prefix(3))
+    private var metaTags: [(icon: String, text: String)] {
+        var tags: [(String, String)] = []
+        tags.append(("mappin.and.ellipse", job.location))
+        if let format = job.workFormat { tags.append(("building.2", format)) }
+        if let exp = job.experience { tags.append(("briefcase", exp)) }
+        return Array(tags.prefix(3)).map { (icon: $0.0, text: $0.1) }
     }
 
     private var descriptionPreview: String {
@@ -235,10 +245,26 @@ struct JobCardView: View {
 
     private var descriptionText: some View {
         Text(descriptionPreview)
-            .font(.system(size: 13))
+            .font(.system(size: 14.5))
             .foregroundColor(NeonTheme.muted)
             .lineSpacing(3)
-            .lineLimit(6)
+            .lineLimit(5)
+    }
+
+    private var detailFooter: some View {
+        VStack(spacing: 0) {
+            Divider().overlay(NeonTheme.border)
+            HStack {
+                Text("Подробнее о вакансии")
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundColor(NeonTheme.text)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(NeonTheme.accent)
+            }
+            .padding(.top, 14)
+        }
     }
 
     // MARK: - Swipe Indicators
@@ -275,19 +301,6 @@ struct JobCardView: View {
     }
 
     // MARK: - Helpers
-
-    private var seenBadge: some View {
-        Group {
-            if let action = dataPersistence.getLastSwipeAction(for: job.id) {
-                Image(systemName: action == .like ? "heart.fill" : "xmark")
-                    .font(.system(size: 11))
-                    .foregroundColor(action == .like ? NeonTheme.accent : NeonTheme.passRed)
-                    .padding(6)
-                    .background(NeonTheme.surface2)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-        }
-    }
 
     private var isNewJob: Bool {
         guard let dateStr = job.postedDate,
@@ -327,7 +340,13 @@ struct JobCardView: View {
 
     private func handleDragEnd(translation: CGSize, velocity: CGSize) {
         if let action = evaluateSwipe(translation: translation, velocity: velocity) {
-            triggerSwipeAnimation(action: action)
+            // Questionnaire-gated vacancies don't leave the deck on a like — the deck
+            // shows a prompt and keeps the card, so snap it back instead of flinging it off.
+            if action == .like && job.externalApplyUrl != nil {
+                resetCardPosition()
+            } else {
+                triggerSwipeAnimation(action: action)
+            }
             onSwipe?(action)
         } else {
             resetCardPosition()

@@ -81,12 +81,15 @@ struct SwipeDeckView: View {
                         EmptyDeckView(
                             canLoadMore: canLoadMore,
                             isLoading: isLoadingMore,
-                            onLoadMore: onAutoLoadMore,
                             onShowViewedAgain: jobs.isEmpty ? nil : {
                                 swipeDeckViewModel.showViewedJobsAgain(jobs)
                             }
                         )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            // Landing here while the cascade still has pages means we're
+                            // mid-search (e.g. the first page was all already-swiped jobs).
+                            // Keep pulling so we never park on a terminal screen prematurely.
+                            .onAppear { requestMoreJobsIfNeeded() }
                     }
                     
                     // Expanded overlay moved to root overlay
@@ -139,8 +142,11 @@ struct SwipeDeckView: View {
                 onOpen: {
                     externalSafariUrl = IdentifiedURL(url: prompt.url)
                     externalApplyPrompt = nil
+                    // User committed to the questionnaire — advance past this card.
+                    swipeDeckViewModel.handleSwipe(.like)
                 },
                 onCancel: {
+                    // "Позже": keep the card in the deck, don't advance.
                     externalApplyPrompt = nil
                 }
             )
@@ -236,6 +242,13 @@ struct SwipeDeckView: View {
     // MARK: - Swipe Handling
     
     private func handleSwipeAction(_ action: SwipeAction) {
+        // Questionnaire-gated vacancies must not leave the deck on a like; surface
+        // the prompt and keep the card until the user acts on it.
+        if action == .like, let job = swipeDeckViewModel.currentJob,
+           presentExternalApplyPromptIfNeeded(for: job) {
+            return
+        }
+
         let jobToApply = action == .like ? swipeDeckViewModel.currentJob : nil
 
         withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
@@ -246,10 +259,15 @@ struct SwipeDeckView: View {
             submitApplication(for: jobToApply)
         }
     }
-    
+
     private func handleButtonSwipe(_ action: SwipeAction) {
         switch action {
         case .like, .dislike:
+            if action == .like, let job = swipeDeckViewModel.currentJob,
+               presentExternalApplyPromptIfNeeded(for: job) {
+                return
+            }
+
             let jobToApply = action == .like ? swipeDeckViewModel.currentJob : nil
 
             // Trigger programmatic swipe animation on the top card (visual first)
@@ -277,6 +295,19 @@ struct SwipeDeckView: View {
         }
     }
 
+    /// Questionnaire-gated vacancies (`externalApplyUrl != nil`) can't be applied to in-app.
+    /// Show the prompt and return true so the caller keeps the card in the deck. The card is
+    /// only advanced once the user opens the form (see the sheet's `onOpen`).
+    private func presentExternalApplyPromptIfNeeded(for job: Job) -> Bool {
+        guard job.externalApplyUrl != nil else { return false }
+        if let prompt = ExternalApplyPrompt(job: job, candidateUrl: nil) {
+            externalApplyPrompt = prompt
+        } else {
+            showApplyToast("Эта вакансия требует анкеты на сайте работодателя", isError: true)
+        }
+        return true
+    }
+
     private func submitApplication(for job: Job) {
         // 🐞 Bug fix: skip if an application for this job is already in flight or sent.
         // Prevents double-submission when the user taps Like twice before the
@@ -286,20 +317,6 @@ struct SwipeDeckView: View {
             return
         }
         submittedJobIds.insert(job.id)
-
-        // Proactive check: vacancy already has a known external URL — skip the API entirely.
-        // SuperJob sometimes accepts /send_cv_on_vacancy/ for questionnaire-required vacancies,
-        // so we must not rely solely on the API rejecting the request.
-        if job.externalApplyUrl != nil {
-            if let prompt = ExternalApplyPrompt(job: job, candidateUrl: nil) {
-                externalApplyPrompt = prompt
-            } else {
-                submittedJobIds.remove(job.id)
-                showApplyToast("Эта вакансия требует анкеты на сайте работодателя", isError: true)
-            }
-            print("ℹ️ Proactive external application for \(job.id), url=\(job.externalApplyUrl ?? "nil")")
-            return
-        }
 
         Task {
             do {
@@ -402,12 +419,16 @@ struct SwipeDeckView: View {
 private struct EmptyDeckView: View {
     let canLoadMore: Bool
     let isLoading: Bool
-    let onLoadMore: (() -> Void)?
     let onShowViewedAgain: (() -> Void)?
+
+    /// While the cascade still has pages to pull (`canLoadMore`), an empty deck
+    /// just means we're still searching — not a terminal state. The "all viewed"
+    /// screen only appears once every level is exhausted (`canLoadMore == false`).
+    private var isSearching: Bool { isLoading || canLoadMore }
 
     var body: some View {
         VStack(spacing: 16) {
-            if isLoading {
+            if isSearching {
                 ProgressView()
                     .tint(NeonTheme.accent)
                     .scaleEffect(1.35)
@@ -427,16 +448,7 @@ private struct EmptyDeckView: View {
                 .foregroundColor(NeonTheme.muted)
                 .multilineTextAlignment(.center)
 
-            if canLoadMore, let onLoadMore, !isLoading {
-                Button("Загрузить ещё", action: onLoadMore)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(NeonTheme.accentText)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(NeonTheme.accent)
-                    .clipShape(Capsule())
-                    .padding(.top, 4)
-            } else if let onShowViewedAgain, !isLoading {
+            if !isSearching, let onShowViewedAgain {
                 Button("Показать снова", action: onShowViewedAgain)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(NeonTheme.accentText)
@@ -451,20 +463,12 @@ private struct EmptyDeckView: View {
     }
 
     private var title: String {
-        if isLoading {
-            return "Ищем еще вакансии"
-        }
-
-        return canLoadMore ? "Новых вакансий пока нет" : "На сегодня всё"
+        isSearching ? "Ищем ещё вакансии" : "На сегодня всё"
     }
 
     private var message: String {
-        if isLoading {
-            return "Текущая выдача уже просмотрена, загружаем следующую."
-        }
-
-        return canLoadMore
-            ? "Все вакансии из текущей выдачи уже просмотрены."
+        isSearching
+            ? "Подбираем свежие вакансии по вашим параметрам…"
             : "Мы расширили поиск до смежных вакансий и просмотрели всё, что есть в SuperJob по вашим параметрам. Загляните позже — появятся свежие."
     }
 }

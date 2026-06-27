@@ -71,8 +71,8 @@ struct BottomButtonsView: View {
             // Back or Undo
             NeonRoundButton(
                 icon: "arrow.left",
-                iconSize: 18,
-                size: 48,
+                iconSize: 19,
+                size: 52,
                 bgColor: NeonTheme.surface,
                 iconColor: NeonTheme.muted,
                 glowColor: nil
@@ -85,8 +85,8 @@ struct BottomButtonsView: View {
             // Pass / Dislike
             NeonRoundButton(
                 icon: "xmark",
-                iconSize: 22,
-                size: 60,
+                iconSize: 25,
+                size: 64,
                 bgColor: NeonTheme.surface,
                 iconColor: NeonTheme.passRed,
                 glowColor: nil
@@ -99,8 +99,8 @@ struct BottomButtonsView: View {
             // Favorite
             NeonRoundButton(
                 icon: isFavorited ? "star.fill" : "star",
-                iconSize: 20,
-                size: 56,
+                iconSize: 24,
+                size: 64,
                 bgColor: NeonTheme.surface,
                 iconColor: NeonTheme.favGold,
                 glowColor: nil
@@ -113,8 +113,8 @@ struct BottomButtonsView: View {
             // Like
             NeonRoundButton(
                 icon: "heart.fill",
-                iconSize: 24,
-                size: 60,
+                iconSize: 26,
+                size: 64,
                 bgColor: NeonTheme.accent,
                 iconColor: NeonTheme.accentText,
                 glowColor: NeonTheme.accent
@@ -124,7 +124,7 @@ struct BottomButtonsView: View {
         }
         .padding(.horizontal, 28)
         .padding(.top, 20)
-        .padding(.bottom, 8)
+        .padding(.bottom, 24)
     }
 }
 

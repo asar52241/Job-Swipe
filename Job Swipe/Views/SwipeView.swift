@@ -119,25 +119,24 @@ struct SwipeView: View {
 
     private var neonHeader: some View {
         HStack {
-            HStack(spacing: 9) {
+            HStack(spacing: 11) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: 13)
                         .fill(NeonTheme.accent)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 40, height: 40)
                     Image(systemName: "bolt.fill")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: 20, weight: .bold))
                         .foregroundColor(NeonTheme.accentText)
                 }
                 Text("hirely")
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.system(size: 23, weight: .bold))
                     .foregroundColor(NeonTheme.text)
-                    .kerning(-0.5)
+                    .kerning(-0.8)
             }
 
             Spacer()
 
             HStack(spacing: 8) {
-                headerIconButton(systemName: "magnifyingglass")
                 headerIconButton(systemName: "slider.horizontal.3", badge: jobViewModel.activeFilters.isActive) {
                     showFilters = true
                 }
@@ -153,9 +152,9 @@ struct SwipeView: View {
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: systemName)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.system(size: 19, weight: .medium))
                     .foregroundColor(NeonTheme.text)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
                     .background(NeonTheme.surface)
                     .clipShape(Circle())
                     .overlay(Circle().stroke(NeonTheme.border, lineWidth: 1))
@@ -172,49 +171,32 @@ struct SwipeView: View {
     // MARK: - Live Signal Bar
 
     private var liveSignalBar: some View {
-        HStack(spacing: 0) {
-            // Left lime badge — vacancies posted within the last 24h
-            HStack(spacing: 6) {
-                Text("\(jobViewModel.newTodayCount)")
-                    .font(.system(size: 14, weight: .heavy, design: .monospaced))
-                Text("NEW")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .opacity(0.85)
-            }
-            .foregroundColor(NeonTheme.accentText)
-            .padding(.horizontal, 12)
-            .frame(height: 38)
-            .background(NeonTheme.accent)
-            .clipShape(
-                .rect(topLeadingRadius: 10, bottomLeadingRadius: 10, bottomTrailingRadius: 0, topTrailingRadius: 0)
-            )
-            .overlay(
-                UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: 10, bottomTrailingRadius: 0, topTrailingRadius: 0)
-                    .stroke(NeonTheme.accent, lineWidth: 1)
-            )
+        HStack(spacing: 12) {
+            Text("\(jobViewModel.newTodayCount) новых")
+                .font(.system(size: 12.5, weight: .heavy))
+                .textCase(.uppercase)
+                .foregroundColor(NeonTheme.accentText)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(NeonTheme.accent)
+                .clipShape(RoundedRectangle(cornerRadius: 9))
 
-            // Right side — status + pulse dot
-            HStack(spacing: 6) {
-                Text("обновлено")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(NeonTheme.text)
-                Text("сейчас")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(NeonTheme.muted)
-                Spacer()
-                PulseDot()
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 38)
-            .background(NeonTheme.surface)
-            .clipShape(
-                .rect(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 10, topTrailingRadius: 10)
-            )
-            .overlay(
-                UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 10, topTrailingRadius: 10)
-                    .stroke(NeonTheme.border, lineWidth: 1)
-            )
+            Text("обновлено сейчас")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(NeonTheme.muted)
+
+            Spacer()
+
+            PulseDot()
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(NeonTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(NeonTheme.border, lineWidth: 1)
+        )
     }
 
     // MARK: - Expanded overlay (preserved from original)

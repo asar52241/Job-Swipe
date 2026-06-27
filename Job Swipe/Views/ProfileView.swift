@@ -71,8 +71,10 @@ struct ProfileView: View {
 
     private var selectedResume: Resume? { resumeViewModel.selectedResume }
 
+    /// Position title lives on the green resume card; here we only show
+    /// guidance for the states where no resume is selected.
     private var subtitle: String {
-        if let title = selectedResume?.title, !title.isEmpty { return title }
+        if selectedResume?.title?.isEmpty == false { return "" }
         if oauthService.isAuthenticated { return "Резюме не выбрано" }
         return "Войдите, чтобы загрузить резюме"
     }
@@ -105,8 +107,6 @@ struct ProfileView: View {
         return total > 0 ? min(1, score / total) : 0
     }
 
-    private var completionPercent: Int { Int((completion * 100).rounded()) }
-
     private var resumeUpdatedText: String {
         guard let resume = selectedResume else { return "—" }
         return "обновлено · \(resume.formattedUpdatedDate)"
@@ -131,43 +131,30 @@ struct ProfileView: View {
                     .kerning(-0.7)
             }
             Spacer()
-            Button { profileViewModel.refresh(); resumeViewModel.refreshResumes() } label: {
-                ZStack {
-                    Circle()
-                        .fill(NeonTheme.surface)
-                        .frame(width: 36, height: 36)
-                        .overlay(Circle().stroke(NeonTheme.border, lineWidth: 1))
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(NeonTheme.text)
-                }
-            }
-            .buttonStyle(.plain)
         }
     }
 
     // MARK: - User card
 
     private var userCard: some View {
-        VStack(spacing: 16) {
-            HStack(alignment: .center, spacing: 14) {
-                avatar
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(profileViewModel.displayName)
-                        .font(.system(size: 19, weight: .heavy))
-                        .foregroundColor(NeonTheme.text)
-                        .kerning(-0.4)
-                        .lineLimit(1)
+        HStack(alignment: .center, spacing: 14) {
+            avatar
+            VStack(alignment: .leading, spacing: 2) {
+                Text(profileViewModel.displayName)
+                    .font(.system(size: 19, weight: .heavy))
+                    .foregroundColor(NeonTheme.text)
+                    .kerning(-0.4)
+                    .lineLimit(1)
+                if !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.system(size: 13))
                         .foregroundColor(NeonTheme.muted)
                         .lineLimit(1)
-                    statusBadge
-                        .padding(.top, 4)
                 }
-                Spacer(minLength: 0)
+                statusBadge
+                    .padding(.top, 4)
             }
-            completionMeter
+            Spacer(minLength: 0)
         }
         .padding(18)
         .background(NeonTheme.surface)
@@ -222,36 +209,6 @@ struct ProfileView: View {
         .padding(.vertical, 3)
         .background(color.opacity(0.10))
         .clipShape(RoundedRectangle(cornerRadius: 6))
-    }
-
-    private var completionMeter: some View {
-        VStack(spacing: 6) {
-            HStack {
-                Text("АНКЕТА ЗАПОЛНЕНА")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(NeonTheme.muted)
-                    .kerning(0.8)
-                Spacer()
-                Text("\(completionPercent)%")
-                    .font(.system(size: 13, weight: .heavy, design: .monospaced))
-                    .foregroundColor(NeonTheme.accent)
-            }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(NeonTheme.surface2)
-                        .frame(height: 6)
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(LinearGradient(
-                            colors: [NeonTheme.accent, NeonTheme.accentDark],
-                            startPoint: .leading, endPoint: .trailing
-                        ))
-                        .frame(width: geo.size.width * completion, height: 6)
-                        .animation(.easeInOut(duration: 0.3), value: completion)
-                }
-            }
-            .frame(height: 6)
-        }
     }
 
     // MARK: - Stack chips
@@ -343,34 +300,21 @@ struct ProfileView: View {
 
     private var sectionList: some View {
         VStack(spacing: 0) {
-            NavigationLink(destination: ResumeView()) {
+            Menu {
+                Picker("Тема", selection: themeBinding) {
+                    ForEach(AppTheme.allCases, id: \.self) { t in
+                        Label(t.label, systemImage: t.icon).tag(t)
+                    }
+                }
+            } label: {
                 sectionRow(
-                    icon: "briefcase.fill",
-                    label: "Опыт работы",
-                    sub: selectedResume?.experience?.title ?? "Не указан",
-                    trailing: .chevron
+                    icon: themeManager.theme.icon,
+                    label: "Тема",
+                    sub: themeManager.theme.label,
+                    trailing: .menu
                 )
             }
             .buttonStyle(.plain)
-            divider
-
-            NavigationLink(destination: ResumeView()) {
-                sectionRow(
-                    icon: "star.fill",
-                    label: "Желаемая позиция",
-                    sub: selectedResume?.title ?? "Не указана",
-                    trailing: .chevron
-                )
-            }
-            .buttonStyle(.plain)
-            divider
-
-            sectionRow(
-                icon: themeManager.isDark ? "moon.fill" : "sun.max.fill",
-                label: "Тёмная тема",
-                sub: themeManager.isDark ? "Включена" : "Выключена",
-                trailing: .toggle
-            )
             divider
 
             sectionRow(
@@ -402,7 +346,11 @@ struct ProfileView: View {
             .padding(.leading, 66)
     }
 
-    private enum RowTrailing { case chevron, toggle, none }
+    private var themeBinding: Binding<AppTheme> {
+        Binding(get: { themeManager.theme }, set: { themeManager.theme = $0 })
+    }
+
+    private enum RowTrailing { case chevron, menu, none }
 
     @ViewBuilder
     private func sectionRow(icon: String, label: String, sub: String, trailing: RowTrailing) -> some View {
@@ -433,10 +381,10 @@ struct ProfileView: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(NeonTheme.muted)
-            case .toggle:
-                Toggle("", isOn: $themeManager.isDark)
-                    .labelsHidden()
-                    .tint(NeonTheme.accent)
+            case .menu:
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(NeonTheme.muted)
             case .none:
                 EmptyView()
             }

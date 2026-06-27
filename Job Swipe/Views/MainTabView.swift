@@ -78,7 +78,7 @@ struct MainTabView: View {
         .background(NeonTheme.surface)
         .clipShape(Capsule())
         .overlay(Capsule().stroke(NeonTheme.border, lineWidth: 1))
-        .shadow(color: .black.opacity(0.35), radius: 20, x: 0, y: 8)
+        .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 4)
     }
 
     @ViewBuilder

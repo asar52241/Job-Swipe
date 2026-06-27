@@ -229,6 +229,30 @@ class DataPersistence {
         print("🗑️ Removed job \(jobId) from favorites")
     }
 
+    /// Re-adds a favorite removed via `removeFromFavorites`, preserving its
+    /// original `addedAt` so undo restores the list exactly as it was.
+    func restoreFavorite(_ favorite: FavoritedJob) {
+        var favoritedJobs = getFavoritedJobs()
+        if !favoritedJobs.contains(favorite.id) {
+            favoritedJobs.append(favorite.id)
+            userDefaults.set(favoritedJobs, forKey: favoritedJobsKey)
+        }
+
+        var objects = loadFavoritedJobObjects()
+        objects.removeAll { $0.id == favorite.id }
+        objects.append(favorite) // getFavoritedJobObjects() re-sorts by addedAt
+        saveFavoritedJobObjects(objects)
+
+        var history = getSwipeHistory()
+        if !history.contains(where: { $0.jobId == favorite.id && $0.action == .favorite }) {
+            history.append(SwipeRecord(jobId: favorite.id, action: .favorite,
+                                       jobTitle: favorite.job.title, jobCompany: favorite.job.company))
+            saveSwipeHistory(history)
+        }
+
+        NotificationCenter.default.post(name: .swipeHistoryDidChange, object: nil)
+    }
+
     /// Removes a job completely from history (used when job is deleted/unavailable)
     func removeFromHistory(jobId: String) {
         // Remove from all job lists

@@ -17,7 +17,10 @@ class SwipeDeckViewModel: ObservableObject {
     @Published var hasLooped: Bool = false
     @Published var totalSwipes: Int = 0
     
-    private var jobs: [Job] = []
+    // @Published so appending unseen jobs while the deck is parked past the end
+    // (currentIndex == jobs.count) refreshes the view — otherwise the new card
+    // lands in the array silently and the empty/searching state never updates.
+    @Published private var jobs: [Job] = []
     private let swipeThreshold: CGFloat = 100
     private let velocityThreshold: CGFloat = 300
     private let dataPersistence = DataPersistence.shared
@@ -155,9 +158,12 @@ class SwipeDeckViewModel: ObservableObject {
     
     // 🐞 Bug fix: Private helper methods for managing swiped jobs
     private func filterUnseenJobs(_ jobsToFilter: [Job]) -> [Job] {
-        return jobsToFilter.filter { job in
-            !dataPersistence.hasDismissedJob(job.id)
-        }
+        // Decode the dismissed-IDs set once, then filter against it. Calling
+        // hasDismissedJob(_:) per job re-decoded the entire (up to 1000-record)
+        // swipe history from UserDefaults for every incoming job — O(n²) on the
+        // main thread on every page load, which made the deck load slowly.
+        let dismissed = dataPersistence.getDismissedJobIds()
+        return jobsToFilter.filter { !dismissed.contains($0.id) }
     }
 
     private func uniqueJobs(_ jobsToFilter: [Job]) -> [Job] {

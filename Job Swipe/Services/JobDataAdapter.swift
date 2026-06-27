@@ -47,13 +47,20 @@ final class JobDataAdapter {
             experience: vacancy.experience?.title,
             postedDate: isoString(fromUnixTime: vacancy.datePublished),
             schedule: vacancy.typeOfWork?.title,
-            workFormat: vacancy.placeOfWork?.title,
+            workFormat: shortWorkFormat(vacancy.placeOfWork?.title),
             workScheduleByDays: nil,
             metro: vacancy.metro?.first?.title,
             trusted: nil,
             externalApplyUrl: vacancy.externalUrl,
             superJobUrl: vacancy.link
         )
+    }
+
+    // ponytail: SuperJob place-of-work titles are wordy; shorten the verbose "не имеет значения" case.
+    private func shortWorkFormat(_ title: String?) -> String? {
+        guard let title else { return nil }
+        if title.lowercased().contains("не имеет значения") { return "Любой формат" }
+        return title
     }
 
     private func formatSalary(_ vacancy: SuperJobVacancy) -> String {
@@ -64,22 +71,34 @@ final class JobDataAdapter {
         }
 
         if let from = vacancy.paymentFrom, from > 0, let to = vacancy.paymentTo, to > 0 {
-            return "\(formatNumber(from)) - \(formatNumber(to)) \(currency)"
+            let k = from >= 1000 || to >= 1000
+            return "\(compactAmount(from)) - \(compactAmount(to))\(k ? " тыс" : "") \(currency)"
         }
 
         if let from = vacancy.paymentFrom, from > 0 {
-            return "от \(formatNumber(from)) \(currency)"
+            return "от \(compactSalary(from)) \(currency)"
         }
 
         if let to = vacancy.paymentTo, to > 0 {
-            return "до \(formatNumber(to)) \(currency)"
+            return "до \(compactSalary(to)) \(currency)"
         }
 
         if let payment = vacancy.payment, payment > 0 {
-            return "\(formatNumber(payment)) \(currency)"
+            return "\(compactSalary(payment)) \(currency)"
         }
 
         return "Зарплата не указана"
+    }
+
+    /// Compact a money value to thousands: 92000 -> "92", 850 -> "850".
+    /// The "тыс" unit is written once by the caller so ranges read "92 - 150 тыс".
+    private func compactAmount(_ value: Int) -> String {
+        value >= 1000 ? String(value / 1000) : String(value)
+    }
+
+    /// Single value with its own unit: 92000 -> "92 тыс", 850 -> "850".
+    private func compactSalary(_ value: Int) -> String {
+        value >= 1000 ? "\(value / 1000) тыс" : String(value)
     }
 
     private func currencySymbol(_ currency: String?) -> String {
@@ -514,13 +533,6 @@ final class JobDataAdapter {
 
         let range = NSRange(location: 0, length: text.utf16.count)
         return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
-    }
-
-    private func formatNumber(_ number: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.groupingSeparator = " "
-        return formatter.string(from: NSNumber(value: number)) ?? String(number)
     }
 
     private func isoString(fromUnixTime timestamp: Int?) -> String? {
